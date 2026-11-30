@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from typing import Callable, Iterable
-from functools import reduce
 from enum import Enum
-from yaml import safe_load, YAMLError
+from functools import reduce
 from pathlib import Path
+from typing import Callable, Iterable
+
 from dictdiffer import diff
+from yaml import YAMLError, safe_load
 
 
 class ApprovalDecision(Enum):

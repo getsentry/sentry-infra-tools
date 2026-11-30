@@ -1,7 +1,6 @@
 import click
-from libsentrykube.utils import die
-from libsentrykube.utils import execvp
-from libsentrykube.utils import get_pubkey
+
+from libsentrykube.utils import die, execvp, get_pubkey
 
 __all__ = ("scp",)
 

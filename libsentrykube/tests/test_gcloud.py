@@ -1,8 +1,7 @@
+import logging
 from unittest.mock import MagicMock, patch
 
 import pytest
-
-import logging
 
 from libsentrykube.gcloud import (
     build_api,

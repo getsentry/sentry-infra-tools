@@ -1,9 +1,10 @@
 from copy import deepcopy
-import yaml
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any, Self, TypeVar
+
 import click
-from typing import Any, TypeVar, Self
-from dataclasses import dataclass, asdict, field
+import yaml
 from sentry_kafka_schemas import list_topics
 from sentry_options import OptionsError, SchemaRegistry
 

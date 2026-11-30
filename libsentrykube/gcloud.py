@@ -3,12 +3,12 @@ import logging
 import os
 import subprocess
 from pathlib import Path
-from typing import Any, Mapping, List
+from typing import Any, List, Mapping
 
+import click
 import google.auth
 import googleapiclient.discovery
 
-import click
 from libsentrykube.utils import die
 
 

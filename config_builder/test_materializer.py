@@ -1,11 +1,11 @@
 import json
-import yaml
 import os
 import tempfile
 from pathlib import Path
 from typing import Generator, List
 
 import pytest
+import yaml
 
 from config_builder.materializer import iterate_jsonnet_configs, materialize_file
 

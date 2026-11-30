@@ -5,5 +5,4 @@
 !install.sh
 !sentry_kube
 !setup.py
-!setup.cfg
 !Makefile

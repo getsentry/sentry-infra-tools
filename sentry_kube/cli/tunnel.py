@@ -4,9 +4,9 @@ import subprocess
 import webbrowser
 
 import click
+
 from libsentrykube.config import Config
-from libsentrykube.customer import get_project
-from libsentrykube.customer import get_region
+from libsentrykube.customer import get_project, get_region
 from libsentrykube.gcloud import lookup_zone
 
 __all__ = ("tunnel",)

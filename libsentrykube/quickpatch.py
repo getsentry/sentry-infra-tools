@@ -1,15 +1,16 @@
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Any, List, MutableMapping, Sequence, TypedDict, Union
+
 import click
 import yaml
+from jsonschema import ValidationError, validate
 
 from libsentrykube.service import (
-    get_tools_managed_service_value_overrides,
     get_service_path,
+    get_tools_managed_service_value_overrides,
     write_managed_values_overrides,
 )
-from jsonschema import validate, ValidationError
 
 
 def find_patch_file(service: str, patch: str) -> Path:

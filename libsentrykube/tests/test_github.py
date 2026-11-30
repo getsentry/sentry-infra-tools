@@ -1,5 +1,5 @@
 import subprocess
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -70,7 +70,10 @@ def test_resolve_github_token_none_when_gh_auth_fails(
 @pytest.mark.parametrize(
     "url,expected",
     [
-        (REPOS_JSON_URL, ("getsentry", "sentry-options-automator", "main", "repos.json")),
+        (
+            REPOS_JSON_URL,
+            ("getsentry", "sentry-options-automator", "main", "repos.json"),
+        ),
         (
             "https://raw.githubusercontent.com/getsentry/getsentry/refs/heads/feature%2Fmy-branch/repos.json",
             ("getsentry", "getsentry", "feature/my-branch", "repos.json"),
@@ -102,20 +105,27 @@ def test_fetch_via_gh_api_puts_ref_in_the_query_string() -> None:
             return_value=subprocess.CompletedProcess([], 0, b"file bytes", b""),
         ) as mock_run,
     ):
-        result = _fetch_via_gh_api("getsentry", "sentry-options-automator", "main", "repos.json")
+        result = _fetch_via_gh_api(
+            "getsentry", "sentry-options-automator", "main", "repos.json"
+        )
 
     assert result == b"file bytes"
     args = mock_run.call_args.args[0]
     assert args[:2] == ["gh", "api"]
     assert "-F" not in args
     assert "-f" not in args
-    assert args[2] == "repos/getsentry/sentry-options-automator/contents/repos.json?ref=main"
+    assert (
+        args[2]
+        == "repos/getsentry/sentry-options-automator/contents/repos.json?ref=main"
+    )
 
 
 def test_fetch_via_gh_api_raises_when_gh_missing() -> None:
     with patch("libsentrykube.github.shutil.which", return_value=None):
         with pytest.raises(GithubFetchError):
-            _fetch_via_gh_api("getsentry", "sentry-options-automator", "main", "repos.json")
+            _fetch_via_gh_api(
+                "getsentry", "sentry-options-automator", "main", "repos.json"
+            )
 
 
 def test_fetch_raw_file_encodes_slashes_in_ref_for_gh_api() -> None:
@@ -142,11 +152,15 @@ def test_fetch_via_gh_api_raises_on_nonzero_exit() -> None:
         patch("libsentrykube.github.shutil.which", return_value="/usr/bin/gh"),
         patch(
             "libsentrykube.github.subprocess.run",
-            return_value=subprocess.CompletedProcess([], 1, b"", b"gh: Not Found (HTTP 404)"),
+            return_value=subprocess.CompletedProcess(
+                [], 1, b"", b"gh: Not Found (HTTP 404)"
+            ),
         ),
     ):
         with pytest.raises(GithubFetchError, match="Not Found"):
-            _fetch_via_gh_api("getsentry", "sentry-options-automator", "main", "repos.json")
+            _fetch_via_gh_api(
+                "getsentry", "sentry-options-automator", "main", "repos.json"
+            )
 
 
 def test_fetch_raw_file_uses_gh_api_first() -> None:

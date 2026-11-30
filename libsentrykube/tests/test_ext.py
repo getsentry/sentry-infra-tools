@@ -4,18 +4,17 @@ from unittest.mock import patch
 import pytest
 
 from libsentrykube.ext import (
+    ExternalMacro,
+    RenderExternal,
     build_annotation_data,
     build_label_data,
-    ExternalMacro,
     format_docs,
     format_people,
     format_slack_channels,
     format_slos,
     format_teams,
     get_var_from_dicts,
-    RenderExternal,
 )
-
 
 mock_service_data = {
     "alert_slack_channels": ["feed-datdog"],
@@ -480,9 +479,10 @@ def test_cronjob_image_returns_live_image(monkeypatch):
     monkeypatch.delenv("DEPLOYMENT_IMAGE", raising=False)
 
     cron_job = _make_cron_job([SimpleNamespace(name="x", image="img:abc123")])
-    with patch("libsentrykube.ext.kube_get_client"), patch(
-        "libsentrykube.ext.BatchV1Api"
-    ) as api:
+    with (
+        patch("libsentrykube.ext.kube_get_client"),
+        patch("libsentrykube.ext.BatchV1Api") as api,
+    ):
         api.return_value.read_namespaced_cron_job.return_value = cron_job
         ext = _cronjob_image_ext()
         assert ext.run("sentry-system/x-cronjob", "x", "img:latest") == "img:abc123"
@@ -494,9 +494,10 @@ def test_cronjob_image_missing_returns_default(monkeypatch):
     monkeypatch.delenv("KUBERNETES_OFFLINE", raising=False)
     monkeypatch.delenv("DEPLOYMENT_IMAGE", raising=False)
 
-    with patch("libsentrykube.ext.kube_get_client"), patch(
-        "libsentrykube.ext.BatchV1Api"
-    ) as api:
+    with (
+        patch("libsentrykube.ext.kube_get_client"),
+        patch("libsentrykube.ext.BatchV1Api") as api,
+    ):
         api.return_value.read_namespaced_cron_job.side_effect = ApiException(status=404)
         ext = _cronjob_image_ext()
         assert ext.run("sentry-system/missing", "x", "img:latest") == "img:latest"

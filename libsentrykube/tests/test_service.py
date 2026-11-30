@@ -1,31 +1,30 @@
-import pytest
-import tempfile
-from libsentrykube.context import init_cluster_context
 import os
+import tempfile
 from pathlib import Path
-from unittest.mock import patch, Mock, mock_open
+from unittest.mock import Mock, mock_open, patch
 
+import pytest
+
+from libsentrykube.context import init_cluster_context
 from libsentrykube.service import (
     MergeConfig,
+    get_deployment_image,
     get_hierarchical_value_overrides,
     get_service_ctx,
     get_service_ctx_overrides,
     get_service_data,
-    get_service_values,
-    get_service_value_overrides,
-    get_tools_managed_service_value_overrides,
-    get_service_value_override_path,
+    get_service_flags,
     get_service_path,
     get_service_template_files,
-    write_managed_values_overrides,
+    get_service_value_override_path,
+    get_service_value_overrides,
+    get_service_values,
+    get_tools_managed_service_value_overrides,
     merge_values_files_no_conflict,
-    get_service_flags,
-    get_deployment_image,
     offline_image_default,
+    write_managed_values_overrides,
 )
-from libsentrykube.utils import set_workspace_root_start
-from libsentrykube.utils import workspace_root
-
+from libsentrykube.utils import set_workspace_root_start, workspace_root
 
 expected_service_data = {
     "saas": {"customer": {"service1": {}, "service2": {"key3": "three"}}}
@@ -640,9 +639,18 @@ consumer_groups:
             ctx = get_service_ctx("test-service", MergeConfig.defaults())
 
         # Resources do not reference the same underlying object
-        assert ctx["consumer_groups"]["consumer-a"] is not ctx["consumer_groups"]["consumer-b"]
-        assert ctx["consumer_groups"]["consumer-a"] is not ctx["consumer_groups"]["consumer-c"]
-        assert ctx["consumer_groups"]["consumer-b"] is not ctx["consumer_groups"]["consumer-c"]
+        assert (
+            ctx["consumer_groups"]["consumer-a"]
+            is not ctx["consumer_groups"]["consumer-b"]
+        )
+        assert (
+            ctx["consumer_groups"]["consumer-a"]
+            is not ctx["consumer_groups"]["consumer-c"]
+        )
+        assert (
+            ctx["consumer_groups"]["consumer-b"]
+            is not ctx["consumer_groups"]["consumer-c"]
+        )
 
         # Modifying one consumer object should not affect the others
         ctx["consumer_groups"]["consumer-a"]["replicas"] = 10
@@ -683,18 +691,32 @@ workers:
             ctx = get_service_ctx("test-service", MergeConfig.defaults())
 
         # Nested dicts are independent
-        assert ctx["workers"]["worker-primary"]["resources"] is not ctx["workers"]["worker-secondary"]["resources"]
-        assert ctx["workers"]["worker-primary"]["resources"]["requests"] is not ctx["workers"]["worker-secondary"]["resources"]["requests"]
+        assert (
+            ctx["workers"]["worker-primary"]["resources"]
+            is not ctx["workers"]["worker-secondary"]["resources"]
+        )
+        assert (
+            ctx["workers"]["worker-primary"]["resources"]["requests"]
+            is not ctx["workers"]["worker-secondary"]["resources"]["requests"]
+        )
 
         # Nested lists are independent
-        assert ctx["workers"]["worker-primary"]["env_vars"] is not ctx["workers"]["worker-secondary"]["env_vars"]
+        assert (
+            ctx["workers"]["worker-primary"]["env_vars"]
+            is not ctx["workers"]["worker-secondary"]["env_vars"]
+        )
 
         # Modify nested structures in worker-primary
         ctx["workers"]["worker-primary"]["resources"]["requests"]["memory"] = "8Gi"
-        ctx["workers"]["worker-primary"]["env_vars"].append({"name": "NEW_VAR", "value": "test"})
+        ctx["workers"]["worker-primary"]["env_vars"].append(
+            {"name": "NEW_VAR", "value": "test"}
+        )
 
         # worker-secondary should be unaffected
-        assert ctx["workers"]["worker-secondary"]["resources"]["requests"]["memory"] == "2Gi"
+        assert (
+            ctx["workers"]["worker-secondary"]["resources"]["requests"]["memory"]
+            == "2Gi"
+        )
         assert len(ctx["workers"]["worker-secondary"]["env_vars"]) == 2
 
 

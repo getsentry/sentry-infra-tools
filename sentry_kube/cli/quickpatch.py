@@ -1,13 +1,14 @@
 import random
 import string
-import click
-from libsentrykube.git import Git
-from libsentrykube.quickpatch import apply_patch, get_arguments
-from libsentrykube.kube import render_templates
-from sentry_kube.cli.apply import _diff_kubectl
-from typing import Sequence, MutableMapping
+from typing import MutableMapping, Sequence
 
+import click
+
+from libsentrykube.git import Git
+from libsentrykube.kube import render_templates
+from libsentrykube.quickpatch import apply_patch, get_arguments
 from libsentrykube.utils import workspace_root
+from sentry_kube.cli.apply import _diff_kubectl
 
 __all__ = ("quickpatch",)
 

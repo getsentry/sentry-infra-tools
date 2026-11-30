@@ -2,7 +2,6 @@ import base64
 import copy
 import subprocess
 import tempfile
-
 from dataclasses import dataclass
 from functools import wraps
 from pathlib import Path
@@ -146,14 +145,14 @@ def _consolidate_ctx(
     region_name, service_name, cluster_name, src_files_prefix="_values"
 ):
     from libsentrykube.service import (
-        get_service_path,
-        get_service_ctx,
-        get_service_ctx_overrides,
-        get_hierarchical_value_overrides,
+        MergeConfig,
+        assert_customer_is_defined_at_most_once,
         get_common_regional_override,
         get_helm_service_data,
-        assert_customer_is_defined_at_most_once,
-        MergeConfig,
+        get_hierarchical_value_overrides,
+        get_service_ctx,
+        get_service_ctx_overrides,
+        get_service_path,
     )
 
     if src_files_prefix == "_values":
@@ -302,9 +301,9 @@ def _render_values(
     namespace=None,
 ):
     from libsentrykube.service import (
+        get_helm_service_data,
         get_service_path,
         get_service_template_files,
-        get_helm_service_data,
     )
 
     service_path = get_service_path(service_name, namespace="helm")

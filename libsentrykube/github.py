@@ -82,9 +82,7 @@ def _fetch_via_gh_api(owner: str, repo: str, ref: str, path: str) -> bytes:
     # `ref` must be part of the endpoint's query string rather than passed via
     # `-F`/`-f`: combined with the raw Accept header below, gh's own query
     # handling for `-F`/`-f` fields returns a 404 instead of the file content.
-    endpoint = (
-        f"repos/{owner}/{repo}/contents/{quote(path)}?ref={quote(ref, safe='')}"
-    )
+    endpoint = f"repos/{owner}/{repo}/contents/{quote(path)}?ref={quote(ref, safe='')}"
     try:
         result = subprocess.run(
             [
@@ -151,4 +149,6 @@ def fetch_raw_file(url: str) -> bytes:
     except GithubFetchError as exc:
         errors.append(f"anonymous fetch: {exc}")
 
-    raise GithubFetchError(f"Unable to fetch {url} via any method: " + "; ".join(errors))
+    raise GithubFetchError(
+        f"Unable to fetch {url} via any method: " + "; ".join(errors)
+    )

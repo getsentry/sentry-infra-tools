@@ -1,14 +1,14 @@
-from typing import Sequence, Tuple, Set, MutableSequence
-import glob
-from pathlib import Path
-import os
 import argparse
-import re
+import glob
 import importlib
+import os
+import re
 import sys
-from pr_approver.gh import accept_pr, dismiss_acceptance
-from pr_approver.rules import diff_approver, ApprovalDecision
+from pathlib import Path
+from typing import MutableSequence, Sequence, Set, Tuple
 
+from pr_approver.gh import accept_pr, dismiss_acceptance
+from pr_approver.rules import ApprovalDecision, diff_approver
 
 config_parser = re.compile(r"^(?P<pattern>\S+)\s+(?P<module>.+)$")
 

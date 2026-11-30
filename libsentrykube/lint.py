@@ -1,12 +1,14 @@
+import os
 import subprocess
-from typing import Generator, Sequence, TypedDict, cast, Set, Optional, Tuple
 from json import loads
+from pathlib import Path
+from typing import Generator, Optional, Sequence, Set, Tuple, TypedDict, cast
+
+import click
+import yaml
+
 from libsentrykube.config import Config
 from libsentrykube.utils import workspace_root
-from pathlib import Path
-import yaml
-import click
-import os
 
 
 class KubeLinterException(Exception):

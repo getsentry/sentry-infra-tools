@@ -1,6 +1,8 @@
 from pathlib import Path
-import pytest
 from unittest.mock import patch
+
+import pytest
+
 from libsentrykube.utils import (
     KUBECTL_BINARY,
     KUBECTL_VERSION,
