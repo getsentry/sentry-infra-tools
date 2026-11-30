@@ -6,10 +6,9 @@
 #
 --index-url https://sfw.security.sentry.io/pypi/simple
 
-black>=26.10.1
-isort>=5.13.2
 mypy>=1.11.0
 pre-commit>=3.6.0
 pytest>=8.2.2
+ruff>=0.11.11
 types-PyYAML
 types-jsonschema
