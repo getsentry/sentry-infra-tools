@@ -1,3 +1,5 @@
+import json
+import subprocess
 from unittest.mock import MagicMock, patch
 
 import click
@@ -168,3 +170,249 @@ class TestRunKubectlDiff:
         with pytest.raises(click.ClickException) as exc_info:
             _run_kubectl_diff(["kubectl", "diff"], important_diffs_only=False)
         assert "segmentation fault" in str(exc_info.value)
+
+
+class TestPruneToShape:
+    def test_drops_status_defaults_and_server_metadata(self):
+        from sentry_kube.cli.diff import _prune_to_shape
+
+        live = {
+            "apiVersion": "policy/v1",
+            "kind": "PodDisruptionBudget",
+            "metadata": {
+                "name": "symbolicator-js",
+                "namespace": "default",
+                "uid": "abc",
+                "resourceVersion": "123",
+                "labels": {"service": "symbolicator"},
+            },
+            "spec": {
+                "maxUnavailable": 1,
+                "unhealthyPodEvictionPolicy": "IfHealthyBudget",
+            },
+            "status": {"currentHealthy": 3},
+        }
+        local = {
+            "apiVersion": "policy/v1",
+            "kind": "PodDisruptionBudget",
+            "metadata": {"name": "symbolicator-js", "labels": {"service": "x"}},
+            "spec": {"maxUnavailable": 2},
+        }
+
+        assert _prune_to_shape(live, local) == {
+            "apiVersion": "policy/v1",
+            "kind": "PodDisruptionBudget",
+            "metadata": {
+                "name": "symbolicator-js",
+                "labels": {"service": "symbolicator"},
+            },
+            "spec": {"maxUnavailable": 1},
+        }
+
+    def test_keeps_fields_from_last_applied(self):
+        """Fields that were applied before but are gone locally show as removals."""
+        from sentry_kube.cli.diff import _prune_to_shape
+
+        live = {
+            "spec": {"replicas": 3, "minReadySeconds": 10, "revisionHistoryLimit": 10}
+        }
+        local = {"spec": {"replicas": 3}}
+        last_applied = {"spec": {"replicas": 3, "minReadySeconds": 10}}
+
+        assert _prune_to_shape(live, local, last_applied) == {
+            "spec": {"replicas": 3, "minReadySeconds": 10}
+        }
+
+    def test_lists_match_by_position(self):
+        from sentry_kube.cli.diff import _prune_to_shape
+
+        live = {
+            "containers": [
+                {"name": "a", "image": "a:1", "imagePullPolicy": "IfNotPresent"},
+                {"name": "b", "image": "b:1", "imagePullPolicy": "IfNotPresent"},
+            ]
+        }
+        local = {"containers": [{"name": "a", "image": "a:2"}]}
+
+        assert _prune_to_shape(live, local) == {
+            "containers": [
+                {"name": "a", "image": "a:1"},
+                {"name": "b", "image": "b:1", "imagePullPolicy": "IfNotPresent"},
+            ]
+        }
+
+
+def test_mask_secret_data():
+    from sentry_kube.cli.diff import _mask_secret_data
+
+    live = {
+        "kind": "Secret",
+        "data": {"same": "eA==", "changed": "eQ==", "gone": "eg=="},
+    }
+    local = {
+        "kind": "Secret",
+        "data": {"same": "eA==", "changed": "dw==", "new": "dg=="},
+    }
+
+    _mask_secret_data(live, local)
+
+    assert live["data"] == {
+        "same": "***",
+        "changed": "*** (before)",
+        "gone": "*** (before)",
+    }
+    assert local["data"] == {
+        "same": "***",
+        "changed": "*** (after)",
+        "new": "*** (after)",
+    }
+
+
+def test_find_live_object_matches_group_kind_name_namespace():
+    from sentry_kube.cli.diff import _find_live_object
+
+    live_objects = [
+        {
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": {"name": "foo", "namespace": "default"},
+        },
+        {
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": "foo", "namespace": "other"},
+        },
+        {
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": "foo", "namespace": "default"},
+        },
+    ]
+
+    found = _find_live_object(
+        live_objects,
+        {
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": "foo", "namespace": "default"},
+        },
+    )
+    assert found is live_objects[2]
+    assert (
+        _find_live_object(
+            live_objects,
+            {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "metadata": {"name": "bar"},
+            },
+        )
+        is None
+    )
+
+
+class TestDiffReadOnly:
+    LOCAL = (
+        "apiVersion: policy/v1\n"
+        "kind: PodDisruptionBudget\n"
+        "metadata:\n"
+        "  name: symbolicator-js\n"
+        "  namespace: default\n"
+        "spec:\n"
+        "  maxUnavailable: 2\n"
+        "---\n"
+        "apiVersion: v1\n"
+        "kind: ConfigMap\n"
+        "metadata:\n"
+        "  name: brand-new\n"
+        "  namespace: default\n"
+        "data:\n"
+        "  key: value\n"
+    )
+    LIVE = {
+        "apiVersion": "policy/v1",
+        "kind": "PodDisruptionBudget",
+        "metadata": {
+            "name": "symbolicator-js",
+            "namespace": "default",
+            "resourceVersion": "1",
+            "annotations": {
+                "kubectl.kubernetes.io/last-applied-configuration": "{}",
+            },
+        },
+        "spec": {"maxUnavailable": 1, "unhealthyPodEvictionPolicy": "IfHealthyBudget"},
+        "status": {"currentHealthy": 3},
+    }
+
+    def _run(self, live_stdout: str, monkeypatch):
+        from sentry_kube.cli.diff import _diff_read_only
+
+        monkeypatch.delenv("KUBECTL_EXTERNAL_DIFF", raising=False)
+        ctx = MagicMock()
+        ctx.obj.context_name = "test-context"
+        get_result = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=live_stdout, stderr=""
+        )
+        with (
+            patch("sentry_kube.cli.diff.ensure_kubectl", return_value="kubectl"),
+            patch(
+                "sentry_kube.cli.diff.subprocess.run", return_value=get_result
+            ) as mock_run,
+            patch("sentry_kube.cli.diff.macos_notify"),
+        ):
+            result = _diff_read_only(ctx, self.LOCAL.encode("utf-8"))
+        return result, mock_run
+
+    def test_only_reads_from_the_cluster(self, monkeypatch):
+        _, mock_run = self._run(json.dumps(self.LIVE), monkeypatch)
+
+        cmd = mock_run.call_args[0][0]
+        assert cmd[:4] == ["kubectl", "--context", "test-context", "get"]
+        assert "--ignore-not-found" in cmd
+
+    def test_diffs_changed_and_new_objects(self, monkeypatch):
+        (has_diffs, lines), _ = self._run(json.dumps(self.LIVE), monkeypatch)
+
+        assert has_diffs
+        assert "-  maxUnavailable: 1" in lines
+        assert "+  maxUnavailable: 2" in lines
+        assert "+  key: value" in lines
+        output = "\n".join(lines)
+        assert "unhealthyPodEvictionPolicy" not in output
+        assert "currentHealthy" not in output
+        assert "resourceVersion" not in output
+        assert "last-applied-configuration" not in output
+
+    def test_no_diffs(self, monkeypatch):
+        live = {
+            "kind": "List",
+            "items": [
+                {**self.LIVE, "spec": {**self.LIVE["spec"], "maxUnavailable": 2}},
+                {
+                    "apiVersion": "v1",
+                    "kind": "ConfigMap",
+                    "metadata": {
+                        "name": "brand-new",
+                        "namespace": "default",
+                        "uid": "x",
+                    },
+                    "data": {"key": "value"},
+                },
+            ],
+        }
+        (has_diffs, lines), _ = self._run(json.dumps(live), monkeypatch)
+
+        assert (has_diffs, lines) == (False, [])
+
+    def test_rejects_server_side_flags(self):
+        from sentry_kube.cli.diff import _diff
+
+        ctx = MagicMock()
+        with pytest.raises(click.UsageError):
+            _diff(
+                ctx=ctx,
+                services=["my-service"],
+                filters=None,
+                server_side=True,
+                read_only=True,
+            )
