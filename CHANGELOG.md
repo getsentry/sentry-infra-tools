@@ -1,3 +1,32 @@
+## 1.42.4
+
+### New Features ✨
+
+#### Config Blob
+
+- Add schema validation by @bmckerry in [#292](https://github.com/getsentry/sentry-infra-tools/pull/292)
+- Add consumer_config fields by @bmckerry in [#291](https://github.com/getsentry/sentry-infra-tools/pull/291)
+
+### Internal Changes 🔧
+
+- (validator) Remove default schema legend by @bmckerry in [#290](https://github.com/getsentry/sentry-infra-tools/pull/290)
+
+## 1.42.3
+
+### Bug Fixes 🐛
+
+- (config_blob) Remove null keys from blob dict by @bmckerry in [#289](https://github.com/getsentry/sentry-infra-tools/pull/289)
+
+## 1.42.2
+
+### Bug Fixes 🐛
+
+- (config_blob) Add top-level key by @bmckerry in [#288](https://github.com/getsentry/sentry-infra-tools/pull/288)
+
+## 1.42.1
+
+- temp(config_blob): add shim for splitting sliced topics into separate… by @bmckerry in [#287](https://github.com/getsentry/sentry-infra-tools/pull/287)
+
 ## 1.42.0
 
 ### New Features ✨

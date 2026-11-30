@@ -5,6 +5,11 @@ import click
 from typing import Any, TypeVar, Self
 from dataclasses import dataclass, asdict, field
 from sentry_kafka_schemas import list_topics
+from sentry_options import OptionsError, SchemaRegistry
+
+# The sentry-options option that apps read the blob from.
+OPTIONS_NAMESPACE = "ops-kafka"
+OPTIONS_KEY = "config_blob"
 
 
 def is_yaml_file(f: Path) -> bool:
@@ -71,6 +76,10 @@ class PhysicalTopicEntry:
     cluster: str
     topic_name_override: str | None = None
 
+    def to_dict(self) -> dict[str, str]:
+        # sentry-options doesn't allow null types in option schemas
+        return {k: v for k, v in asdict(self).items() if v is not None}
+
 
 @dataclass
 class LogicalTopicEntry:
@@ -80,6 +89,8 @@ class LogicalTopicEntry:
     physical_topics: list[PhysicalTopicEntry]
     producer_config: dict[str, str] = field(default_factory=dict)
     producer_config_overrides: dict[str, dict[str, str]] = field(default_factory=dict)
+    consumer_config: dict[str, str] = field(default_factory=dict)
+    consumer_config_overrides: dict[str, dict[str, str]] = field(default_factory=dict)
     producer_physical_topic_override: list[PhysicalTopicEntry] = field(
         default_factory=list
     )
@@ -101,9 +112,11 @@ class LogicalTopicEntry:
         return {
             "producer_config": self.producer_config,
             "producer_config_overrides": self.producer_config_overrides,
-            "physical_topics": [asdict(pt) for pt in self.physical_topics],
+            "consumer_config": self.consumer_config,
+            "consumer_config_overrides": self.consumer_config_overrides,
+            "physical_topics": [pt.to_dict() for pt in self.physical_topics],
             "producer_physical_topic_override": [
-                asdict(pt) for pt in self.producer_physical_topic_override
+                pt.to_dict() for pt in self.producer_physical_topic_override
             ],
         }
 
@@ -172,6 +185,9 @@ class ConfigBlob:
         """
         Returns the `ConfigBlob` in dict form.
         """
+        # FIXME(bmckerry): Delete after slicing is supported by Arroyo reloading clients.
+        self._split_sliced_topics()
+
         dict_clusters = {
             name: asdict(cluster) for name, cluster in self.clusters.items()
         }
@@ -181,7 +197,9 @@ class ConfigBlob:
             # Only include logical topics which have a physical topic backend in this region
             if t_dict is not None:
                 dict_topics[name] = t_dict
-        return {"clusters": dict_clusters, "topics": dict_topics}
+        return {
+            "arroyo_config_blob": {"clusters": dict_clusters, "topics": dict_topics}
+        }
 
     def _load_clusters(self, cluster_dir: Path, region: str) -> dict[str, ClusterEntry]:
         """
@@ -234,8 +252,54 @@ class ConfigBlob:
                 producer_config_overrides=resolve_default(
                     defaults, data, "producer_config_overrides", empty_default={}
                 ),
+                consumer_config=resolve_default(
+                    defaults, data, "consumer_config", empty_default={}
+                ),
+                consumer_config_overrides=resolve_default(
+                    defaults, data, "consumer_config_overrides", empty_default={}
+                ),
             ).load_physical_topics(physical_topic_dir, region)
         return all_topics
+
+    def _split_sliced_topics(self) -> None:
+        """
+        TODO: Delete this shim once Arroyo reloading clients support slicing.
+
+        This checks the ConfigBlob for all logical topics with multiple physical topics,
+        and creates a separate logical topic for each physical topic.
+        Currently needed because Arroyo reloading clients don't support having multiple physical
+        topics in a logical topic, but we want to start implementing these clients in our services.
+        """
+        topics_to_split = {
+            name: topic
+            for name, topic in self.topics.items()
+            # Ignore `producer_physical_topic_overrides` since we aren't doing cutovers yet
+            if len(topic.physical_topics) > 1
+        }
+        # Delete logical topics from config
+        for name in topics_to_split:
+            del self.topics[name]
+        # Add split logical topics to config
+        for name, topic in topics_to_split.items():
+            for pt in topic.physical_topics:
+                pt_name = pt.topic_name_override or name
+                if pt_name in self.topics:
+                    raise ValueError(
+                        f"Splitting logical topic {name}: {pt_name} is already a logical topic"
+                    )
+                # We need to make a deepcopy per entry because PyYAML writes
+                # shared dicts as YAML anchors
+                self.topics[pt_name] = LogicalTopicEntry(
+                    name=pt_name,
+                    physical_topics=[PhysicalTopicEntry(cluster=pt.cluster)],
+                    producer_config=deepcopy(topic.producer_config),
+                    producer_config_overrides=deepcopy(topic.producer_config_overrides),
+                    consumer_config=deepcopy(topic.consumer_config),
+                    consumer_config_overrides=deepcopy(topic.consumer_config_overrides),
+                    producer_physical_topic_override=deepcopy(
+                        topic.producer_physical_topic_override
+                    ),
+                )
 
 
 @click.command()
@@ -267,24 +331,50 @@ class ConfigBlob:
     type=click.Path(exists=True, file_okay=False, path_type=Path),
     help="Dir to write the output materialized config file to.",
 )
+@click.option(
+    "--schema-dir",
+    "-s",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="Dir containing the schema for the config blob.",
+)
 def materialize_config_blob(
     cluster_dir: Path,
     logical_topic_dir: Path,
     physical_topic_dir: Path,
     output_dir: Path,
+    schema_dir: Path | None,
 ) -> None:
     # We derive our prod regions from the cluster config files we have
     regions = [f.stem for f in get_yaml_files(cluster_dir)]
 
+    registry: SchemaRegistry | None = None
+    if schema_dir is not None:
+        registry = SchemaRegistry.from_directory(schema_dir)
+
+    blobs: dict[str, dict[str, Any]] = {}
     for region in regions:
-        blob = ConfigBlob(
+        blob_dict = ConfigBlob(
             cluster_dir,
             logical_topic_dir,
             physical_topic_dir,
             region,
-        )
+        ).to_dict()
+        # Validate the schema of the output config blob, if configured
+        if registry is not None:
+            try:
+                registry.validate_option(
+                    OPTIONS_NAMESPACE, OPTIONS_KEY, blob_dict["arroyo_config_blob"]
+                )
+            except OptionsError as e:
+                raise click.ClickException(
+                    f"Config blob for region {region} fails the "
+                    f"{OPTIONS_NAMESPACE} sentry-options schema:\n{e}"
+                ) from e
+        blobs[region] = blob_dict
+
+    for region, blob_dict in blobs.items():
         regional_output = output_dir / region
         regional_output.mkdir(exist_ok=True)
         with open(regional_output / "_arroyo_config_generated.yaml", "w") as f:
             f.write("# This is a generated file. Please do not edit directly.\n")
-            yaml.safe_dump(blob.to_dict(), f)
+            yaml.safe_dump(blob_dict, f)
