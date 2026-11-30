@@ -5,12 +5,11 @@ from pathlib import Path
 from shutil import rmtree
 from typing import Generator, Sequence, Tuple
 
+from config_builder.json_schema_validator import JsonSchemaValidator
 from config_builder.loaders import YamlFileLoader
 from config_builder.merger import FileMerger
 from config_builder.merger.libsonnet import LibsonnetMerger
 from config_builder.merger.yamljson import YamlMerger
-
-from config_builder.json_schema_validator import JsonSchemaValidator
 
 DEFAULT_LIBSONNET_OUTPUT_FILE_NAME = "_generated.libsonnet"
 DEFAULT_JSON_OUTPUT_FILE_NAME = "_generated.json"

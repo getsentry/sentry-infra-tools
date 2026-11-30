@@ -1,15 +1,16 @@
-from pathlib import Path
 import subprocess
+from pathlib import Path
 from typing import Sequence
-from libsentrykube.reversemap import build_index
+
+import click
+
 from libsentrykube.config import Config
 from libsentrykube.context import init_cluster_context
 from libsentrykube.kube import render_services
 from libsentrykube.lint import lint_and_print
-from libsentrykube.utils import workspace_root
+from libsentrykube.reversemap import build_index
 from libsentrykube.service import get_service_path
-
-import click
+from libsentrykube.utils import workspace_root
 
 
 @click.command()

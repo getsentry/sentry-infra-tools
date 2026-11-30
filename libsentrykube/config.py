@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional, Sequence
-from types import MappingProxyType
 from functools import cache
+from types import MappingProxyType
+from typing import Any, Dict, Mapping, Optional, Sequence
 
 from yaml import SafeLoader, load
 
@@ -124,7 +124,9 @@ class Config:
         self.silo_regions: Mapping[str, SiloRegion] = silo_regions
         # If the mapping is required for non-multi-tenant regions, we can add override support here to merge the default mapping with a silo_region override.
         self.service_container_map: Mapping[str, Dict[str, str]] = service_container_map
-        self.options_automator_repos_config_url: str = options_automator_repos_config_url
+        self.options_automator_repos_config_url: str = (
+            options_automator_repos_config_url
+        )
 
     @cache
     def get_regions(self, stage: Optional[str] = None) -> Sequence[str]:

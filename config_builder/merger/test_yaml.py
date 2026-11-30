@@ -3,9 +3,10 @@ import tempfile
 from json import dumps, loads
 from pathlib import Path
 from typing import Generator
-from config_builder.loaders import YamlFileLoader
+
 import pytest
 
+from config_builder.loaders import YamlFileLoader
 from config_builder.merger.yamljson import YamlMerger
 
 CONFIG_GENERATOR_SETTINGS = "_config_generator.json"

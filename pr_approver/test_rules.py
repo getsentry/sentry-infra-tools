@@ -1,10 +1,12 @@
-import pytest
-from pr_approver.rules import ApprovalDecision, assess_service_registry_change
-from typing import Mapping, Any
+import os
 import tempfile
 from pathlib import Path
+from typing import Any, Mapping
+
+import pytest
 from yaml import safe_dump
-import os
+
+from pr_approver.rules import ApprovalDecision, assess_service_registry_change
 
 DECISION_TEST = [
     pytest.param(

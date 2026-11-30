@@ -1,9 +1,9 @@
-from libsentrykube.datadog import check_monitor
-from libsentrykube.datadog import MissingOverallStateException
-from unittest.mock import patch
-from unittest.mock import MagicMock
-import pytest
 import json
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from libsentrykube.datadog import MissingOverallStateException, check_monitor
 
 COMMON_RESPONSE = {
     "id": 1,

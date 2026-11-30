@@ -2,48 +2,48 @@ import base64
 import difflib
 import hashlib
 import json
-import yaml
-import operator
 import logging
+import operator
+import os
 import re
 from dataclasses import dataclass
-import os
+from functools import lru_cache, partial
 from pathlib import Path
 from pprint import pformat
 from typing import (
     Any,
+    Generator,
     List,
+    NamedTuple,
     Optional,
     Sequence,
+    Set,
     Tuple,
     cast,
-    Generator,
-    Set,
-    NamedTuple,
 )
 
 import click
-from functools import lru_cache, partial
-from jinja2 import Environment, FileSystemLoader, StrictUndefined
-from markupsafe import Markup
-from kubernetes.client.rest import ApiException
 import kubernetes.client
+import yaml
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from kubernetes.client.rest import ApiException
+from markupsafe import Markup
 from yaml import dump_all, safe_dump, safe_dump_all, safe_load, safe_load_all
 
 from libsentrykube.loader import load_macros
 from libsentrykube.service import (
     MergeConfig,
+    assert_customer_is_defined_at_most_once,
     build_materialized_directory,
+    get_common_regional_override,
+    get_hierarchical_value_overrides,
     get_service_data,
     get_service_flags,
     get_service_path,
     get_service_template_files,
-    get_service_values,
     get_service_value_overrides,
+    get_service_values,
     get_tools_managed_service_value_overrides,
-    get_hierarchical_value_overrides,
-    assert_customer_is_defined_at_most_once,
-    get_common_regional_override,
 )
 from libsentrykube.utils import (
     deep_copy_without_refs,
@@ -54,7 +54,6 @@ from libsentrykube.utils import (
     pretty,
     workspace_root,
 )
-
 
 logging.basicConfig(level=os.getenv("SENTRY_KUBE_LOG_LEVEL", "INFO").upper())
 logger = logging.getLogger(__name__)

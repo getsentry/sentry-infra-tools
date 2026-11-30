@@ -1,13 +1,15 @@
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 import yaml
 
-from libsentrykube.config import DEFAULT_OPTIONS_AUTOMATOR_REPOS_CONFIG_URL
-from libsentrykube.config import K8sConfig
-from libsentrykube.config import Config
-from libsentrykube.config import SiloRegion
-from types import MappingProxyType
+from libsentrykube.config import (
+    DEFAULT_OPTIONS_AUTOMATOR_REPOS_CONFIG_URL,
+    Config,
+    K8sConfig,
+    SiloRegion,
+)
 
 
 def test_config_load() -> None:
@@ -108,4 +110,6 @@ def test_options_automator_repos_config_url_is_overridable(
 
     conf = Config()
 
-    assert conf.options_automator_repos_config_url == "https://example.invalid/repos.json"
+    assert (
+        conf.options_automator_repos_config_url == "https://example.invalid/repos.json"
+    )

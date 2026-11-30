@@ -198,9 +198,7 @@ def _resolve_region_names(config: Config, requested_regions: set[str]) -> set[st
             resolved_regions.add(canonical_region)
 
     if unknown_regions:
-        raise click.ClickException(
-            "Unknown region(s): " + ", ".join(unknown_regions)
-        )
+        raise click.ClickException("Unknown region(s): " + ", ".join(unknown_regions))
     return resolved_regions
 
 
@@ -240,9 +238,7 @@ def _targets_for_cluster(
     return targets
 
 
-def _kubectl_command(
-    kubectl: str, target: ConfigMapTarget, *args: str
-) -> list[str]:
+def _kubectl_command(kubectl: str, target: ConfigMapTarget, *args: str) -> list[str]:
     return [
         kubectl,
         "--context",
@@ -528,16 +524,16 @@ def _fetch_schemas(
         ) from exc
 
     checksum = hashlib.sha256(repos_bytes).hexdigest()
-    if not refresh and _use_cached_schemas(cache_root, checksum, output, fresh_only=True):
+    if not refresh and _use_cached_schemas(
+        cache_root, checksum, output, fresh_only=True
+    ):
         return
 
     with tempfile.TemporaryDirectory(prefix="sentry-kube-options-") as temp_dir:
         config_path = Path(temp_dir) / "repos.json"
         try:
             config_path.write_bytes(_repos_config_for_ssh(repos_bytes))
-            _report(
-                f"Fetching latest sentry-options schemas over SSH from {source}..."
-            )
+            _report(f"Fetching latest sentry-options schemas over SSH from {source}...")
             _fetch_schemas_with_client(config_path, output)
         except click.ClickException as exc:
             _report(f"Fetch failed: {exc}", fg="red")
@@ -708,7 +704,11 @@ def _apply_patch(kubectl: str, prepared: PreparedPatch) -> None:
                 "path": "/metadata/resourceVersion",
                 "value": prepared.resource_version,
             },
-            {"op": "replace", "path": "/data/values.json", "value": prepared.values_json},
+            {
+                "op": "replace",
+                "path": "/data/values.json",
+                "value": prepared.values_json,
+            },
             {
                 "op": "replace",
                 "path": "/metadata/annotations/generated_at",
@@ -855,7 +855,7 @@ def _parse_json_value(value_json: str) -> OptionValue:
         # this is almost certainly a mistake, so reject it rather than
         # silently turning it into a string.
         raise click.BadParameter(
-            'must be valid JSON; quote strings, for example \'"disabled"\'',
+            "must be valid JSON; quote strings, for example '\"disabled\"'",
             param_hint="VALUE",
         ) from exc
 
@@ -1318,7 +1318,9 @@ def _read_one_option(
 
     value_description = _describe_option(values["options"], option_key)
     if verbose:
-        return f"{target.name}: {value_description} ({configmap_name}; {target.context})"
+        return (
+            f"{target.name}: {value_description} ({configmap_name}; {target.context})"
+        )
     return f"{target.short_label}: {value_description}"
 
 

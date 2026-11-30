@@ -19,10 +19,10 @@ from config_builder.combined_generator import (
     validate_all_files,
 )
 from config_builder.json_schema_validator import ValidationException
+from config_builder.loaders import YamlFileLoader
 from config_builder.merger import FileMerger
 from config_builder.merger.libsonnet import LibsonnetMerger
 from config_builder.merger.yamljson import YamlMerger
-from config_builder.loaders import YamlFileLoader
 
 EXPECTED_LIBSONNET_CONTENT = """// This is an auto generated file. Do not update by hand
 

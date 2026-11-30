@@ -1,14 +1,14 @@
 import os
+from collections import OrderedDict
 from enum import Enum
 from pathlib import Path
-from typing import List, Mapping, Any, Self, Optional
+from typing import Any, List, Mapping, Optional, Self
 
 import click
 import yaml
-from kubernetes.client.rest import ApiException
 from kubernetes.client import AppsV1Api
+from kubernetes.client.rest import ApiException
 
-from collections import OrderedDict
 from libsentrykube.config import Config
 from libsentrykube.customer import load_customer_data, load_region_helm_data
 from libsentrykube.utils import (

@@ -3,6 +3,7 @@ import os
 import tempfile
 from pathlib import Path
 from typing import Generator, Mapping
+
 import pytest
 import yaml
 
