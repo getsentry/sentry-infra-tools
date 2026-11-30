@@ -1,3 +1,16 @@
+## 1.42.4
+
+### New Features ✨
+
+#### Config Blob
+
+- Add schema validation by @bmckerry in [#292](https://github.com/getsentry/sentry-infra-tools/pull/292)
+- Add consumer_config fields by @bmckerry in [#291](https://github.com/getsentry/sentry-infra-tools/pull/291)
+
+### Internal Changes 🔧
+
+- (validator) Remove default schema legend by @bmckerry in [#290](https://github.com/getsentry/sentry-infra-tools/pull/290)
+
 ## 1.42.3
 
 ### Bug Fixes 🐛

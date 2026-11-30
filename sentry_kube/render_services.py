@@ -7,12 +7,12 @@ from pathlib import Path
 from typing import Sequence
 
 import click
-from libsentrykube.kube import DEFAULT_FLAGS, materialize
-from libsentrykube.reversemap import build_index
-from libsentrykube.reversemap import extract_clusters
-from libsentrykube.service import get_service_flags, get_service_names
+
 from libsentrykube.config import Config
 from libsentrykube.context import init_cluster_context
+from libsentrykube.kube import DEFAULT_FLAGS, materialize
+from libsentrykube.reversemap import build_index, extract_clusters
+from libsentrykube.service import get_service_flags, get_service_names
 from libsentrykube.utils import workspace_root
 
 logger = logging.getLogger(__name__)

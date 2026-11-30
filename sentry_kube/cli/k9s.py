@@ -1,9 +1,9 @@
 import shutil
 import subprocess
 import sys
+from typing import Any
 
 import click
-from typing import Any
 
 __all__ = ("k9s",)
 

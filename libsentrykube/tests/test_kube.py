@@ -1,10 +1,10 @@
 import os
-import pytest
+from unittest.mock import patch
 
 import click
+import pytest
 from jinja2 import Environment, FileSystemLoader
 from markupsafe import Markup
-from unittest.mock import patch
 
 from libsentrykube.context import init_cluster_context
 from libsentrykube.kube import (

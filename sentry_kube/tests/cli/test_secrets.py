@@ -1,8 +1,8 @@
 import base64
 from io import StringIO
-import pytest
 from unittest import mock
 
+import pytest
 from kubernetes.client import CoreV1Api
 from kubernetes.client.models import V1Secret
 from kubernetes.client.rest import ApiException
@@ -71,7 +71,7 @@ def test_secret_does_not_exist(mock_stdout):
 
     assert core_api_mock.create_namespaced_secret.call_count == 1
     assert (
-        core_api_mock.create_namespaced_secret.call_args[1]["body"].metadata["name"]
+        core_api_mock.create_namespaced_secret.call_args[1]["body"].metadata.name
         == "example"
     )
     assert core_api_mock.create_namespaced_secret.call_args[1]["body"].data == {}
@@ -112,7 +112,9 @@ def test_secret_existing_user_no_update(mock_stdout):
     secret_mock = mock.create_autospec(V1Secret)
     secret_mock.name = "example"
     # User "alice" already exists with password "oldpassword"
-    secret_mock.data = {"alice": base64.b64encode("oldpassword".encode("utf-8")).decode("utf-8")}
+    secret_mock.data = {
+        "alice": base64.b64encode("oldpassword".encode("utf-8")).decode("utf-8")
+    }
 
     core_api_mock = mock.create_autospec(CoreV1Api)
     core_api_mock.read_namespaced_secret.return_value = secret_mock
@@ -125,7 +127,9 @@ def test_secret_existing_user_no_update(mock_stdout):
         }
     }
 
-    upload_plaintext_to_k8s_secret(core_api_mock, users, "default", "example", update_existing=False)
+    upload_plaintext_to_k8s_secret(
+        core_api_mock, users, "default", "example", update_existing=False
+    )
     output = mock_stdout.getvalue()
 
     # Should not update the secret
@@ -140,7 +144,9 @@ def test_secret_existing_user_with_update(mock_stdout):
     secret_mock = mock.create_autospec(V1Secret)
     secret_mock.name = "example"
     # User "alice" already exists with password "oldpassword"
-    secret_mock.data = {"alice": base64.b64encode("oldpassword".encode("utf-8")).decode("utf-8")}
+    secret_mock.data = {
+        "alice": base64.b64encode("oldpassword".encode("utf-8")).decode("utf-8")
+    }
 
     core_api_mock = mock.create_autospec(CoreV1Api)
     core_api_mock.read_namespaced_secret.return_value = secret_mock
@@ -153,7 +159,9 @@ def test_secret_existing_user_with_update(mock_stdout):
         }
     }
 
-    upload_plaintext_to_k8s_secret(core_api_mock, users, "default", "example", update_existing=True)
+    upload_plaintext_to_k8s_secret(
+        core_api_mock, users, "default", "example", update_existing=True
+    )
     output = mock_stdout.getvalue()
 
     # Should update the secret with new password

@@ -1,13 +1,12 @@
-import subprocess
-
-import click
 import json
 import shlex
+import subprocess
 import tempfile
+
+import click
 
 from libsentrykube.utils import ensure_kubectl, should_run_with_empty_context
 from sentry_kube.cli.util import getsentry_debug_image, is_getsentry_image
-
 
 __all__ = ("debug",)
 
@@ -56,6 +55,7 @@ def debug(ctx, pod_name, container, image, namespace, privileged, quiet):
         cmd += ["--context", context]
 
     from kubernetes import client as k8s_client
+
     from libsentrykube.kube import kube_get_client
 
     api = k8s_client.CoreV1Api(kube_get_client())

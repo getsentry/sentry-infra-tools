@@ -4,11 +4,11 @@ from pathlib import Path
 from typing import Sequence
 
 import click
-from libsentrykube.helm import materialize_values
-from libsentrykube.reversemap import build_helm_index
-from libsentrykube.reversemap import extract_clusters
-from libsentrykube.service import get_service_names
+
 from libsentrykube.context import init_cluster_context
+from libsentrykube.helm import materialize_values
+from libsentrykube.reversemap import build_helm_index, extract_clusters
+from libsentrykube.service import get_service_names
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)

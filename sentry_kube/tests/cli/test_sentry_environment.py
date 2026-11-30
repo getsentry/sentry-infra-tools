@@ -2,9 +2,11 @@ from unittest.mock import MagicMock, call, patch
 
 import pytest
 
-from sentry_kube.cli.sentry_environment import apply_runtime_sentry_tags
-from sentry_kube.cli.sentry_environment import resolve_sentry_environment
-from sentry_kube.cli.sentry_environment import should_enable_sentry
+from sentry_kube.cli.sentry_environment import (
+    apply_runtime_sentry_tags,
+    resolve_sentry_environment,
+    should_enable_sentry,
+)
 
 
 @pytest.mark.parametrize(

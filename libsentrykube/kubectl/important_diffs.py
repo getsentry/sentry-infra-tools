@@ -6,17 +6,11 @@ import os
 import shlex
 import shutil
 import tempfile
-from typing import Any
-from typing import Dict
-from typing import Generator
-from typing import IO
-from typing import List
-from typing import Mapping
+from typing import IO, Any, Dict, Generator, List, Mapping
 
 import jsonpatch
 import jsonpath_ng
 import yaml
-
 
 DEFAULT_DIFF_COMMAND = "diff -u -N"
 

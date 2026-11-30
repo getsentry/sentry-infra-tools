@@ -7,6 +7,7 @@ from typing import List, Optional
 
 import click
 import httpx
+
 from libsentrykube.config import Config
 from libsentrykube.customer import get_region_config
 

@@ -3,6 +3,7 @@ import time
 from datetime import datetime
 
 import click
+
 from libsentrykube.events import report_event_for_service
 from libsentrykube.kube import render_templates
 from libsentrykube.utils import die

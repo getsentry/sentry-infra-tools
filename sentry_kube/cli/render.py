@@ -1,9 +1,10 @@
-import click
 from typing import Sequence
-from libsentrykube.kube import render_templates
+
+import click
+
+from libsentrykube.kube import materialize, render_templates
 from libsentrykube.utils import pretty
 from sentry_kube.cli.util import allow_for_all_services
-from libsentrykube.kube import materialize
 
 __all__ = ("render",)
 

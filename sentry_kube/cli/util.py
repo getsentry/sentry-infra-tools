@@ -1,7 +1,9 @@
-from functools import wraps
-import click
 import os
+from functools import wraps
 from typing import List
+
+import click
+
 from libsentrykube.service import get_service_names
 
 GETSENTRY_IMAGE_SUFFIX = "/getsentry/backend"

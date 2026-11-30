@@ -1,6 +1,6 @@
 import urllib.request
+from json import dumps, loads
 from typing import Sequence
-from json import loads, dumps
 
 
 def accept_pr(pr_number: int, body: str, token: str) -> None:

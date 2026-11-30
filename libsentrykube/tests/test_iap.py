@@ -1,8 +1,10 @@
-from unittest import mock
 import json
-import pytest
+from unittest import mock
+
 import click
-from libsentrykube.iap import ensure_iap_tunnel, _get_cluster_credentials
+import pytest
+
+from libsentrykube.iap import _get_cluster_credentials, ensure_iap_tunnel
 
 dummy_kube_config = json.dumps(
     {

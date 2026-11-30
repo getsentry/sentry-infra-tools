@@ -1,14 +1,14 @@
 import hmac
 import json
+import os
 from base64 import standard_b64decode, standard_b64encode
 from hashlib import pbkdf2_hmac, sha256
-import os
 from secrets import token_urlsafe
 
 import click
 from google.api_core import exceptions
 from google.cloud import secretmanager
-from kubernetes.client import CoreV1Api, V1Secret
+from kubernetes.client import CoreV1Api, V1ObjectMeta, V1Secret
 from kubernetes.client.rest import ApiException
 
 from libsentrykube.utils import kube_get_client
@@ -128,7 +128,11 @@ def decode_userlist(userlist: str):
 
 
 def upload_plaintext_to_k8s_secret(
-    api: CoreV1Api, users: dict[str, dict[str, str]], namespace: str, secret_name: str, update_existing: bool = False
+    api: CoreV1Api,
+    users: dict[str, dict[str, str]],
+    namespace: str,
+    secret_name: str,
+    update_existing: bool = False,
 ) -> None:
     try:
         secret = api.read_namespaced_secret(namespace=namespace, name=secret_name)
@@ -136,7 +140,7 @@ def upload_plaintext_to_k8s_secret(
         if exc.status == 404:
             print(f"Secret `{namespace}/{secret_name}` does not exist, creating...")
             body = V1Secret()
-            body.metadata = {"name": secret_name}
+            body.metadata = V1ObjectMeta(name=secret_name)
             body.data = {}
             secret = api.create_namespaced_secret(namespace=namespace, body=body)
         else:
@@ -181,7 +185,10 @@ def upload_plaintext_to_k8s_secret(
 
 
 def upload_plaintext_to_google_secret(
-    project_id: str, users: dict[str, str], secret_id: str, update_existing: bool = False
+    project_id: str,
+    users: dict[str, str],
+    secret_id: str,
+    update_existing: bool = False,
 ):
     # Create the Secret Manager client.
     client = secretmanager.SecretManagerServiceClient()
@@ -201,14 +208,18 @@ def upload_plaintext_to_google_secret(
             secret_name = f"projects/{project_id}/secrets/{secret_id}"
             client.get_secret(request={"name": secret_name})
             # Secret exists but has no versions — proceed with empty data
-            print(f"Secret `{secret_id}` exists but has no versions, creating first version.")
+            print(
+                f"Secret `{secret_id}` exists but has no versions, creating first version."
+            )
         except exceptions.NotFound:
             print(
                 f"ERROR: The secret `{secret_id}` should be created with Terragrunt before running this script."
             )
             return
 
-    merged_data = merge_secrets(data, users, f"Secret Manager secret `{secret_id}`", update_existing)
+    merged_data = merge_secrets(
+        data, users, f"Secret Manager secret `{secret_id}`", update_existing
+    )
 
     if merged_data:
         data = merged_data
@@ -220,7 +231,12 @@ def upload_plaintext_to_google_secret(
         print("Updated successfully.")
 
 
-def merge_secrets(data: dict[str, str], users: dict[str, str], label: str, update_existing: bool = False):
+def merge_secrets(
+    data: dict[str, str],
+    users: dict[str, str],
+    label: str,
+    update_existing: bool = False,
+):
     print(f"### {label}, BEFORE")
     for k in data:
         print(k, data[k])
@@ -253,7 +269,10 @@ def merge_secrets(data: dict[str, str], users: dict[str, str], label: str, updat
 
 
 def merge_userlists(
-    encoded_userlist: str, users: dict[str, dict[str, str]], label: str, update_existing: bool = False
+    encoded_userlist: str,
+    users: dict[str, dict[str, str]],
+    label: str,
+    update_existing: bool = False,
 ):
     userlist = standard_b64decode(encoded_userlist).decode("utf-8")
 
@@ -294,7 +313,10 @@ def merge_userlists(
 
 
 def upload_userlist_to_k8s_secret(
-    api: CoreV1Api, users: dict[str, dict[str, str]], secret_name: str, update_existing: bool = False
+    api: CoreV1Api,
+    users: dict[str, dict[str, str]],
+    secret_name: str,
+    update_existing: bool = False,
 ) -> None:
     try:
         secret = api.read_namespaced_secret(namespace="default", name=secret_name)
@@ -302,7 +324,7 @@ def upload_userlist_to_k8s_secret(
         if exc.status == 404:
             print(f"Secret `default/{secret_name}` does not exist, creating...")
             body = V1Secret()
-            body.metadata = {"name": secret_name}
+            body.metadata = V1ObjectMeta(name=secret_name)
             body.data = {"userlist": ""}
             api.create_namespaced_secret(namespace="default", body=body)
             secret = api.read_namespaced_secret(namespace="default", name=secret_name)
@@ -312,7 +334,10 @@ def upload_userlist_to_k8s_secret(
     secret = api.read_namespaced_secret(namespace="default", name=secret_name)
     encoded_userlist = secret.data["userlist"]
     merged_userlist = merge_userlists(
-        encoded_userlist, users, f"Kubernetes secret `default/{secret_name}`", update_existing
+        encoded_userlist,
+        users,
+        f"Kubernetes secret `default/{secret_name}`",
+        update_existing,
     )
     if merged_userlist:
         api.patch_namespaced_secret(
@@ -324,7 +349,10 @@ def upload_userlist_to_k8s_secret(
 
 
 def upload_userlist_to_google_secret(
-    project_id: str, users: dict[str, dict[str, str]], secret_id: str, update_existing: bool = False
+    project_id: str,
+    users: dict[str, dict[str, str]],
+    secret_id: str,
+    update_existing: bool = False,
 ) -> None:
     # run gcloud auth application-default login for the gcloud python lib
 
@@ -346,7 +374,9 @@ def upload_userlist_to_google_secret(
             secret_name = f"projects/{project_id}/secrets/{secret_id}"
             client.get_secret(request={"name": secret_name})
             # Secret exists but has no versions — proceed with empty data
-            print(f"Secret `{secret_id}` exists but has no versions, creating first version.")
+            print(
+                f"Secret `{secret_id}` exists but has no versions, creating first version."
+            )
         except exceptions.NotFound:
             print(
                 f"ERROR: The secret `{secret_id}` should be created with Terragrunt before running this script."
@@ -441,7 +471,9 @@ def secrets(
                 "scram": pg_scram_sha256(new_value),
             }
 
-        upload_plaintext_to_k8s_secret(api, users, namespace, plaintext_k8s_secret, update_existing)
+        upload_plaintext_to_k8s_secret(
+            api, users, namespace, plaintext_k8s_secret, update_existing
+        )
 
     # Step 2: generate userlists from plaintext secrets
     if generate_userlist:
@@ -449,7 +481,9 @@ def secrets(
         users = {k: {"scram": users[k]["scram"]} for k in users}
 
         upload_userlist_to_k8s_secret(api, users, userlist_k8s_secret, update_existing)
-        upload_userlist_to_google_secret(project_id, users, userlist_sm_secret_id, update_existing)
+        upload_userlist_to_google_secret(
+            project_id, users, userlist_sm_secret_id, update_existing
+        )
 
     # Other mode: copying entries from K8s secrets to Secret Manager
     if copy_entry:
@@ -464,4 +498,6 @@ def secrets(
             _key = sm_key if sm_key else user
             users[_key] = secret_data[user]
 
-        upload_plaintext_to_google_secret(project_id, users, plaintext_sm_secret_id, update_existing)
+        upload_plaintext_to_google_secret(
+            project_id, users, plaintext_sm_secret_id, update_existing
+        )

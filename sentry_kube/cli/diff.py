@@ -1,21 +1,23 @@
-import click
+import contextlib
+import copy
 import json
 import os
-import yaml
-import contextlib
-import tempfile
-import copy
 import shlex
 import shutil
 import subprocess
+import tempfile
 from typing import Any, Iterator, List, Mapping, Tuple
-from sentry_kube.cli.util import allow_for_all_services, _set_deployment_image_env
-from sentry_kube.cli.render import _render
+
+import click
+import yaml
+
 from libsentrykube.kube import resolve_ssa_flags
 from libsentrykube.utils import (
     ensure_kubectl,
     macos_notify,
 )
+from sentry_kube.cli.render import _render
+from sentry_kube.cli.util import _set_deployment_image_env, allow_for_all_services
 
 __all__ = ("diff",)
 

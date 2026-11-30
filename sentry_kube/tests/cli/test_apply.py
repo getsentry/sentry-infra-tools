@@ -1,4 +1,4 @@
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -81,6 +81,7 @@ def test_apply_passes_cli_flags_to_resolve():
 def test_apply_conflict_raises():
     """When services have conflicting flags, _apply propagates the error."""
     import click
+
     from sentry_kube.cli.apply import _apply
 
     ctx = MagicMock()

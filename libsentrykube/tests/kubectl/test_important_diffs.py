@@ -2,6 +2,7 @@
 import io
 
 import yaml
+
 from libsentrykube.kubectl import important_diffs
 
 TEST_DEPLOYMENT_DATA = """

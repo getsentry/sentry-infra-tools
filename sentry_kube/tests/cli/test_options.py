@@ -74,7 +74,9 @@ def _kubectl_side_effect(
     get = get or {}
     patch = patch or {}
 
-    def side_effect(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def side_effect(
+        command: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
         context = command[command.index("--context") + 1]
         if "can-i" in command:
             configmap_name = next(
@@ -248,7 +250,9 @@ def test_dry_run_preflights_every_relevant_configmap_without_patching(
         ("us-context", "sentry-options-getsentry-control-silo", "3"),
     )
     mock_run.side_effect = _kubectl_side_effect(
-        can_i={(context, configmap): _success("yes\n") for context, configmap, _ in targets},
+        can_i={
+            (context, configmap): _success("yes\n") for context, configmap, _ in targets
+        },
         get={
             (context, configmap): _configmap(version, {"sample-rate": 1.0})
             for context, configmap, version in targets
@@ -419,10 +423,12 @@ def test_apply_patches_after_preflight_with_resource_version(
     mock_config.return_value.silo_regions["us"].aliases = ["saas"]
     patch_data: list[dict[str, object]] = []
 
-    preflight_results = iter([
-        _success("yes\n"),
-        _configmap("7", {"sample-rate": 1.0, "unrelated-option": "preserved"}),
-    ])
+    preflight_results = iter(
+        [
+            _success("yes\n"),
+            _configmap("7", {"sample-rate": 1.0, "unrelated-option": "preserved"}),
+        ]
+    )
 
     def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
         if _is_configmap_patch(command):
@@ -486,7 +492,9 @@ def test_failed_preflight_prevents_every_patch(
     _mock_clusters(mock_config, mock_list_clusters)
     mock_run.side_effect = _kubectl_side_effect(
         can_i={
-            ("control-context", "sentry-options-getsentry-control-silo"): _success("yes\n"),
+            ("control-context", "sentry-options-getsentry-control-silo"): _success(
+                "yes\n"
+            ),
             ("us-context", "sentry-options-getsentry"): _success("no\n"),
             ("us-context", "sentry-options-getsentry-control-silo"): _success("yes\n"),
         },
@@ -522,22 +530,25 @@ def test_failed_preflight_prevents_every_patch(
     # total calls: 2 can-i + 1 can-i-denied + 2 get. Order is not guaranteed
     # since preflight now runs every target concurrently.
     assert mock_run.call_count == 5
-    assert call(
-        [
-            "kubectl",
-            "--context",
-            "us-context",
-            "--namespace",
-            "default",
-            "get",
-            "configmap",
-            "sentry-options-getsentry-control-silo",
-            "--output=json",
-        ],
-        capture_output=True,
-        check=False,
-        text=True,
-    ) in mock_run.call_args_list
+    assert (
+        call(
+            [
+                "kubectl",
+                "--context",
+                "us-context",
+                "--namespace",
+                "default",
+                "get",
+                "configmap",
+                "sentry-options-getsentry-control-silo",
+                "--output=json",
+            ],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+        in mock_run.call_args_list
+    )
 
 
 @pytest.mark.parametrize("value", ("NaN", "1e999"))
@@ -664,7 +675,10 @@ def test_set_all_regions_flag_confirms_a_fleet_wide_apply(
     )
     mock_run.side_effect = _kubectl_side_effect(
         can_i={key: _success("yes\n") for key in targets},
-        get={key: _configmap(str(i), {"sample-rate": 1.0}) for i, key in enumerate(targets)},
+        get={
+            key: _configmap(str(i), {"sample-rate": 1.0})
+            for i, key in enumerate(targets)
+        },
         patch={key: _success() for key in targets},
     )
 
@@ -1092,10 +1106,14 @@ def test_cached_schema_message_reports_age_and_refresh_hint(
 
 
 @pytest.mark.parametrize("color", [False, True])
-def test_options_output_colors_include_commands_from_worker_threads(color: bool) -> None:
+def test_options_output_colors_include_commands_from_worker_threads(
+    color: bool,
+) -> None:
     @click.command()
     def command() -> None:
-        options_module._report("dry-run; no changes will be made (pass --apply to apply)")
+        options_module._report(
+            "dry-run; no changes will be made (pass --apply to apply)"
+        )
         options_module._report("Fetch failed: offline", fg="red")
         options_module._report("Fetched and cached fresh schema snapshot.", fg="green")
         with patch.object(options_module.subprocess, "run", return_value=_success()):
@@ -1118,7 +1136,9 @@ def test_options_output_colors_include_commands_from_worker_threads(color: bool)
 def test_options_usage_errors_are_red_and_keep_parameter_details(color: bool) -> None:
     result = CliRunner().invoke(options, ["set", " ", "1"], color=color)
     assert result.exit_code == 2
-    message = "Invalid value for 'OPTION': must not be blank or have surrounding whitespace"
+    message = (
+        "Invalid value for 'OPTION': must not be blank or have surrounding whitespace"
+    )
     assert (click.style(message, fg="red") if color else message) in result.output
     assert "Usage:" in result.output
     if not color:
@@ -1263,7 +1283,8 @@ def test_fetch_schemas_keeps_fresh_schemas_when_caching_fails(tmp_path: Path) ->
 
 @pytest.mark.parametrize("refresh", [False, True])
 def test_fetch_schemas_falls_back_to_matching_cached_checksum_on_failure(
-    tmp_path: Path, refresh: bool,
+    tmp_path: Path,
+    refresh: bool,
 ) -> None:
     cache_root = tmp_path / "cache"
     output = tmp_path / "output"
@@ -1417,13 +1438,15 @@ def test_set_invalid_value_fails_before_cluster_access(
     namespace.mkdir()
     option_key = "getsentry.options-dual-read-test"
     (namespace / "schema.json").write_text(
-        json.dumps({
-            "version": "1.0",
-            "type": "object",
-            "properties": {
-                option_key: {"type": "integer", "default": 42, "description": ""},
-            },
-        })
+        json.dumps(
+            {
+                "version": "1.0",
+                "type": "object",
+                "properties": {
+                    option_key: {"type": "integer", "default": 42, "description": ""},
+                },
+            }
+        )
     )
     mock_schema_validation.side_effect = _validate_against_schema
     arguments = ["set", option_key, "false", "--schemas", str(tmp_path)]
@@ -1480,11 +1503,17 @@ def test_validate_against_schema_reports_type_for_valid_value(
 ) -> None:
     namespace = tmp_path / "getsentry"
     namespace.mkdir()
-    (namespace / "schema.json").write_text(json.dumps({
-        "version": "1.0", "type": "object", "properties": {
-            "option": {"type": "integer", "default": 42, "description": ""},
-        },
-    }))
+    (namespace / "schema.json").write_text(
+        json.dumps(
+            {
+                "version": "1.0",
+                "type": "object",
+                "properties": {
+                    "option": {"type": "integer", "default": 42, "description": ""},
+                },
+            }
+        )
+    )
     _validate_against_schema(tmp_path, "option", 7)
     assert capsys.readouterr().out == "option (type: integer)\n"
     with pytest.raises(click.ClickException, match="No clusters were contacted"):
@@ -1504,11 +1533,15 @@ FEATURE_VALUE = {
 def _write_feature_schema(schemas_dir: Path) -> None:
     namespace = schemas_dir / "getsentry-features"
     namespace.mkdir()
-    (namespace / "schema.json").write_text(json.dumps({
-        "version": "1.0",
-        "type": "object",
-        "patternProperties": {"^feature\\.": {"$ref": "#/definitions/Feature"}},
-    }))
+    (namespace / "schema.json").write_text(
+        json.dumps(
+            {
+                "version": "1.0",
+                "type": "object",
+                "patternProperties": {"^feature\\.": {"$ref": "#/definitions/Feature"}},
+            }
+        )
+    )
 
 
 def test_validate_against_schema_validates_feature_in_features_namespace(
@@ -1517,16 +1550,24 @@ def test_validate_against_schema_validates_feature_in_features_namespace(
     _write_feature_schema(tmp_path)
     getsentry = tmp_path / "getsentry"
     getsentry.mkdir()
-    (getsentry / "schema.json").write_text(json.dumps({
-        "version": "1.0", "type": "object", "properties": {},
-    }))
+    (getsentry / "schema.json").write_text(
+        json.dumps(
+            {
+                "version": "1.0",
+                "type": "object",
+                "properties": {},
+            }
+        )
+    )
 
     _validate_against_schema(
         tmp_path, "feature.organizations:foo", FEATURE_VALUE, "getsentry-features"
     )
 
     assert capsys.readouterr().out == ""
-    with pytest.raises(click.ClickException, match="No ConfigMaps were read or patched"):
+    with pytest.raises(
+        click.ClickException, match="No ConfigMaps were read or patched"
+    ):
         _validate_against_schema(
             tmp_path, "feature.organizations:foo", False, "getsentry-features"
         )
@@ -1568,7 +1609,14 @@ def test_get_reads_feature_from_features_configmap(
 
     result = CliRunner().invoke(
         options,
-        ["get", "feature.organizations:foo", "--include", "us", "--service", "getsentry"],
+        [
+            "get",
+            "feature.organizations:foo",
+            "--include",
+            "us",
+            "--service",
+            "getsentry",
+        ],
     )
 
     assert result.exit_code == 0, result.output
@@ -1639,7 +1687,9 @@ def test_get_with_namespace_reads_only_regional_configmaps(
 ) -> None:
     _mock_clusters(mock_config, mock_list_clusters)
     mock_run.side_effect = _kubectl_side_effect(
-        get={("us-context", "sentry-options-seer"): _configmap("1", {"sample-rate": 0.5})}
+        get={
+            ("us-context", "sentry-options-seer"): _configmap("1", {"sample-rate": 0.5})
+        }
     )
 
     result = CliRunner().invoke(options, ["get", "sample-rate", "--namespace", "seer"])
@@ -1730,7 +1780,11 @@ def test_apply_patch_passes_large_payload_via_temporary_file() -> None:
         assert patch_data == [
             {"op": "test", "path": "/metadata/resourceVersion", "value": "7"},
             {"op": "replace", "path": "/data/values.json", "value": values_json},
-            {"op": "replace", "path": "/metadata/annotations/generated_at", "value": "now"},
+            {
+                "op": "replace",
+                "path": "/metadata/annotations/generated_at",
+                "value": "now",
+            },
         ]
         return _success()
 
@@ -1744,8 +1798,14 @@ def test_apply_patch_passes_large_payload_via_temporary_file() -> None:
 def test_apply_patches_reports_os_errors_and_finishes_other_targets() -> None:
     prepared = [
         options_module.PreparedPatch(
-            options_module.ConfigMapTarget(region, "default", "getsentry", f"{region}-context"),
-            "sentry-options-getsentry", "7", "now", "{}", "<unset>",
+            options_module.ConfigMapTarget(
+                region, "default", "getsentry", f"{region}-context"
+            ),
+            "sentry-options-getsentry",
+            "7",
+            "now",
+            "{}",
+            "<unset>",
         )
         for region in ("us", "de")
     ]
@@ -1762,7 +1822,9 @@ def test_apply_patches_reports_os_errors_and_finishes_other_targets() -> None:
         return _success()
 
     with patch.object(options_module.subprocess, "run", side_effect=run):
-        with pytest.raises(click.ClickException, match="Some ConfigMaps were not patched") as error:
+        with pytest.raises(
+            click.ClickException, match="Some ConfigMaps were not patched"
+        ) as error:
             options_module._apply_patches("kubectl", prepared)
 
     assert "us/default/getsentry" in str(error.value)
@@ -1776,7 +1838,9 @@ def test_apply_patches_reports_os_errors_and_finishes_other_targets() -> None:
     [
         {"version": "1.0", "type": "object"},
         {
-            "version": "1.0", "type": "object", "properties": {
+            "version": "1.0",
+            "type": "object",
+            "properties": {
                 "option": {"$ref": "#/$defs/missing", "default": 42, "description": ""},
             },
         },
@@ -1784,7 +1848,8 @@ def test_apply_patches_reports_os_errors_and_finishes_other_targets() -> None:
     ids=["missing-properties", "invalid-reference"],
 )
 def test_validate_against_schema_rejects_malformed_snapshot_before_type_reporting(
-    schema: dict[str, object], tmp_path: Path,
+    schema: dict[str, object],
+    tmp_path: Path,
 ) -> None:
     namespace = tmp_path / "getsentry"
     namespace.mkdir()

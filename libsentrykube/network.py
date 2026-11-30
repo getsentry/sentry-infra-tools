@@ -7,8 +7,13 @@ authorized networks and GKE's intra-node firewall rule).
 import re
 from collections import Counter
 from dataclasses import asdict, dataclass, field
-from ipaddress import IPv4Address, IPv4Network, collapse_addresses, ip_address
-from ipaddress import ip_network
+from ipaddress import (
+    IPv4Address,
+    IPv4Network,
+    collapse_addresses,
+    ip_address,
+    ip_network,
+)
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from libsentrykube.gcloud import build_api, get_gke_cluster

@@ -3,24 +3,25 @@ from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
 from pkgutil import walk_packages
-from typing import Optional
 from types import MappingProxyType
+from typing import Optional
 
 import click
 import sentry_sdk
-from libsentrykube.cluster import Cluster
-from libsentrykube.cluster import load_cluster_configuration
+
+from libsentrykube.cluster import Cluster, load_cluster_configuration
 from libsentrykube.config import Config
 from libsentrykube.customer import get_region_config
 from libsentrykube.events import ensure_datadog_api_key_set
 from libsentrykube.iap import ensure_iap_tunnel
 from libsentrykube.service import set_service_paths
-from libsentrykube.utils import die
-from libsentrykube.utils import kube_set_context
-from libsentrykube.utils import set_workspace_root_start
-from .sentry_environment import apply_runtime_sentry_tags
-from .sentry_environment import resolve_sentry_environment
-from .sentry_environment import should_enable_sentry
+from libsentrykube.utils import die, kube_set_context, set_workspace_root_start
+
+from .sentry_environment import (
+    apply_runtime_sentry_tags,
+    resolve_sentry_environment,
+    should_enable_sentry,
+)
 
 SESSION_FILE = Path("/") / "tmp" / "sentry-kube-session"
 if should_enable_sentry():

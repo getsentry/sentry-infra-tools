@@ -1,4 +1,5 @@
 import click
+
 from libsentrykube.events import (
     SENTRY_KUBE_EVENT_SOURCE_CATEGORY,
     report_event_to_datadog,
