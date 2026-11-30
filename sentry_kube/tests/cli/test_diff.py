@@ -155,6 +155,18 @@ class TestRunKubectlDiff:
         assert "server could not find" in str(exc_info.value)
 
     @patch("sentry_kube.cli.diff.subprocess.Popen")
+    def test_forbidden_raises_kubectl_diff_forbidden(self, mock_popen):
+        from sentry_kube.cli.diff import KubectlDiffForbidden
+
+        error_text = (
+            b'Error from server (Forbidden): poddisruptionbudgets.policy "x" is '
+            b'forbidden: cannot patch resource "poddisruptionbudgets"\n'
+        )
+        mock_popen.return_value = _make_popen(returncode=2, stderr=error_text)
+        with pytest.raises(KubectlDiffForbidden, match="cannot patch"):
+            _run_kubectl_diff(["kubectl", "diff"], important_diffs_only=False)
+
+    @patch("sentry_kube.cli.diff.subprocess.Popen")
     def test_signal_killed_raises(self, mock_popen):
         """Negative return code (killed by signal) should raise."""
         mock_popen.return_value = _make_popen(returncode=-9, stderr=b"")
@@ -416,3 +428,48 @@ class TestDiffReadOnly:
                 server_side=True,
                 read_only=True,
             )
+
+
+def test_diff_falls_back_to_read_only_when_forbidden():
+    from sentry_kube.cli.diff import KubectlDiffForbidden, _diff
+
+    ctx = MagicMock()
+    ctx.obj.customer_name = "test-region"
+    ctx.obj.context_name = "test-context"
+
+    with (
+        patch("sentry_kube.cli.diff._render", return_value=["apiVersion: v1\n"]),
+        patch("sentry_kube.cli.diff.resolve_ssa_flags", return_value=(False, False)),
+        patch(
+            "sentry_kube.cli.diff._diff_kubectl",
+            side_effect=KubectlDiffForbidden("Error from server (Forbidden)"),
+        ),
+        patch(
+            "sentry_kube.cli.diff._diff_read_only", return_value=(True, ["+x"])
+        ) as mock_read_only,
+    ):
+        result = _diff(ctx=ctx, services=["my-service"], filters=None)
+
+    assert result == (True, ["+x"])
+    mock_read_only.assert_called_once()
+
+
+def test_diff_does_not_fall_back_on_other_errors():
+    from sentry_kube.cli.diff import _diff
+
+    ctx = MagicMock()
+    ctx.obj.customer_name = "test-region"
+
+    with (
+        patch("sentry_kube.cli.diff._render", return_value=["apiVersion: v1\n"]),
+        patch("sentry_kube.cli.diff.resolve_ssa_flags", return_value=(False, False)),
+        patch(
+            "sentry_kube.cli.diff._diff_kubectl",
+            side_effect=click.ClickException("'kubectl diff' returned an error"),
+        ),
+        patch("sentry_kube.cli.diff._diff_read_only") as mock_read_only,
+        pytest.raises(click.ClickException),
+    ):
+        _diff(ctx=ctx, services=["my-service"], filters=None)
+
+    mock_read_only.assert_not_called()

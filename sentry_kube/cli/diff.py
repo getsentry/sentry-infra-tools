@@ -62,11 +62,23 @@ def _diff_env(important_diffs_only: bool) -> Mapping[str, str] | None:
     return new_env
 
 
+class KubectlDiffForbidden(click.ClickException):
+    """
+    kubectl diff was denied, usually because its dry-run patch needs patch
+    permissions.
+    """
+
+
 def _run_kubectl_diff(kubectl_cmd: List[str], important_diffs_only: bool) -> str:
     """
     Run kubectl diff with --important-diffs-only support
     """
-    return _run_diff_cmd(kubectl_cmd, _diff_env(important_diffs_only))
+    try:
+        return _run_diff_cmd(kubectl_cmd, _diff_env(important_diffs_only))
+    except click.ClickException as e:
+        if "(Forbidden)" in e.message:
+            raise KubectlDiffForbidden(e.message) from e
+        raise
 
 
 def _run_diff_cmd(cmd: List[str], env: Mapping[str, str] | None) -> str:
@@ -427,13 +439,26 @@ def _diff(
             important_diffs_only=important_diffs_only,
         )
 
-    return _diff_kubectl(
-        ctx=ctx,
-        definitions=definitions,
-        server_side=effective_server_side,
-        force_conflicts=effective_force_conflicts,
-        important_diffs_only=important_diffs_only,
-    )
+    try:
+        return _diff_kubectl(
+            ctx=ctx,
+            definitions=definitions,
+            server_side=effective_server_side,
+            force_conflicts=effective_force_conflicts,
+            important_diffs_only=important_diffs_only,
+        )
+    except KubectlDiffForbidden as e:
+        click.secho(e.message, fg="yellow", err=True)
+        click.secho(
+            "kubectl diff was forbidden, falling back to a read-only diff.",
+            fg="yellow",
+            err=True,
+        )
+        return _diff_read_only(
+            ctx=ctx,
+            definitions=definitions,
+            important_diffs_only=important_diffs_only,
+        )
 
 
 @click.command()
