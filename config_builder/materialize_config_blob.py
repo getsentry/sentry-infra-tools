@@ -214,7 +214,10 @@ class ConfigBlob:
             data = yaml.safe_load(f)
         return {
             cluster: ClusterEntry(
-                config={"bootstrap.servers": ",".join(conf["brokers"])},
+                config={
+                    **resolve_default(defaults, conf, "config", {}),
+                    "bootstrap.servers": ",".join(conf["brokers"]),
+                },
                 env_config=resolve_default(defaults, conf, "env_config", {}),
                 producer_config=resolve_default(defaults, conf, "producer_config", {}),
             )
