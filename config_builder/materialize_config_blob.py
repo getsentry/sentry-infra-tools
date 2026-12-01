@@ -335,6 +335,7 @@ class ConfigBlob:
 @click.option(
     "--schema-dir",
     "-s",
+    required=True,
     type=click.Path(exists=True, file_okay=False, path_type=Path),
     help="Dir containing the schema for the config blob.",
 )
@@ -343,14 +344,12 @@ def materialize_config_blob(
     logical_topic_dir: Path,
     physical_topic_dir: Path,
     output_dir: Path,
-    schema_dir: Path | None,
+    schema_dir: Path,
 ) -> None:
     # We derive our prod regions from the cluster config files we have
     regions = [f.stem for f in get_yaml_files(cluster_dir)]
 
-    registry: SchemaRegistry | None = None
-    if schema_dir is not None:
-        registry = SchemaRegistry.from_directory(schema_dir)
+    registry = SchemaRegistry.from_directory(schema_dir)
 
     blobs: dict[str, dict[str, Any]] = {}
     for region in regions:
@@ -360,17 +359,16 @@ def materialize_config_blob(
             physical_topic_dir,
             region,
         ).to_dict()
-        # Validate the schema of the output config blob, if configured
-        if registry is not None:
-            try:
-                registry.validate_option(
-                    OPTIONS_NAMESPACE, OPTIONS_KEY, blob_dict["arroyo_config_blob"]
-                )
-            except OptionsError as e:
-                raise click.ClickException(
-                    f"Config blob for region {region} fails the "
-                    f"{OPTIONS_NAMESPACE} sentry-options schema:\n{e}"
-                ) from e
+        # Validate the schema of the output config blob
+        try:
+            registry.validate_option(
+                OPTIONS_NAMESPACE, OPTIONS_KEY, blob_dict["arroyo_config_blob"]
+            )
+        except OptionsError as e:
+            raise click.ClickException(
+                f"Config blob for region {region} fails the "
+                f"{OPTIONS_NAMESPACE} sentry-options schema:\n{e}"
+            ) from e
         blobs[region] = blob_dict
 
     for region, blob_dict in blobs.items():
