@@ -166,6 +166,28 @@ def test_config_blob(config_dirs: Path) -> None:
     }
 
 
+def test_cluster_config_passthrough(config_dirs: Path) -> None:
+    write_yaml(
+        config_dirs / "clusters" / "region1.yaml",
+        {
+            "cluster1": {
+                "brokers": ["b1:9092"],
+                "config": {
+                    "socket.timeout.ms": "1000",
+                    "bootstrap.servers": "ignored:9092",
+                },
+            },
+            "cluster2": {"brokers": ["b3:9092"]},
+        },
+    )
+    clusters = make_blob(config_dirs).to_dict()["arroyo_config_blob"]["clusters"]
+    assert clusters["cluster1"]["config"] == {
+        "bootstrap.servers": "b1:9092",
+        "socket.timeout.ms": "1000",
+    }
+    assert clusters["cluster2"]["config"] == {"bootstrap.servers": "b3:9092"}
+
+
 def test_config_blob_missing_region(config_dirs: Path) -> None:
     with pytest.raises(ValueError):
         make_blob(config_dirs, "region2")
