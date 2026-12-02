@@ -1,3 +1,23 @@
+## 1.42.5
+
+### New Features ✨
+
+#### Config Blob
+
+- Allow overriding client configs in physical topics by @bmckerry in [#298](https://github.com/getsentry/sentry-infra-tools/pull/298)
+- Pass cluster config through to the blob by @lvthanh03 in [#297](https://github.com/getsentry/sentry-infra-tools/pull/297)
+
+### Bug Fixes 🐛
+
+- (deps) Raise gitpython and black minimum versions by @oioki and @claude in [#286](https://github.com/getsentry/sentry-infra-tools/pull/286)
+
+### Internal Changes 🔧
+
+- (config_blob) Make --schema-dir required by @bmckerry in [#296](https://github.com/getsentry/sentry-infra-tools/pull/296)
+- (deps) Switch PyPI index to Socket Firewall by @oioki and @claude in [#279](https://github.com/getsentry/sentry-infra-tools/pull/279)
+- (lint) Replace black and isort with ruff by @mwarkentin with @sentry-junior in [#294](https://github.com/getsentry/sentry-infra-tools/pull/294)
+- Ignore ruff migration commit in git blame by @mwarkentin with @sentry-junior in [#295](https://github.com/getsentry/sentry-infra-tools/pull/295)
+
 ## 1.42.4
 
 ### New Features ✨
