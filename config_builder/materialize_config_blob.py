@@ -12,6 +12,14 @@ from sentry_options import OptionsError, SchemaRegistry
 OPTIONS_NAMESPACE = "ops-kafka"
 OPTIONS_KEY = "config_blob"
 
+# Per-region client settings a physical topic file may set for its logical topic.
+CLIENT_OVERRIDE_KEYS = (
+    "producer_config",
+    "producer_config_overrides",
+    "consumer_config",
+    "consumer_config_overrides",
+)
+
 
 def is_yaml_file(f: Path) -> bool:
     """
@@ -38,6 +46,30 @@ def load_defaults(dir: Path) -> dict[str, Any]:
     except FileNotFoundError:
         return {}
     return defaults
+
+
+def deep_merge_dicts(d1: dict[Any, Any], d2: dict[Any, Any]) -> dict[Any, Any]:
+    """
+    Helper function for deep merging 2 dicts. Values from `d2` win.
+    """
+    merged_dict = dict(d1)
+    for key, value in d2.items():
+        if key not in merged_dict:
+            merged_dict[key] = value
+            continue
+        type1 = type(merged_dict[key])
+        type2 = type(value)
+        if type1 != type2:
+            raise ValueError(
+                f"Tried to merge dict keys with different types, {key=}, {type1=}, {type2=}"
+            )
+        elif type1 is dict:
+            merged_dict[key] = deep_merge_dicts(merged_dict[key], value)
+        elif type1 is list:
+            merged_dict[key] = merged_dict[key] + value
+        else:
+            merged_dict[key] = value
+    return merged_dict
 
 
 T = TypeVar("T")
@@ -96,6 +128,24 @@ class LogicalTopicEntry:
         default_factory=list
     )
 
+    def _apply_client_regional_overrides(
+        self, physical_topic_data: dict[str, Any]
+    ) -> None:
+        """
+        Overrides this logical topic's producer/consumer configuration with
+        per-region overrides read from its physical topic(s).
+        `load_physical_topics` ensures every physical topic sets the same overrides.
+        """
+        for key in [
+            "producer_config",
+            "producer_config_overrides",
+            "consumer_config",
+            "consumer_config_overrides",
+        ]:
+            if override := physical_topic_data.get(key, False):
+                merged_val = deep_merge_dicts(getattr(self, key), override)
+                setattr(self, key, merged_val)
+
     def to_dict(self) -> dict[str, Any] | None:
         """
         Helper function for converting this object into a dict.
@@ -134,6 +184,8 @@ class LogicalTopicEntry:
             )
         topic_files = get_yaml_files(search_dir)
         defaults = load_defaults(search_dir)
+        # Used for validating all physical topics in a logical topic have the same client config overrides.
+        physical_topic_overrides: dict[str, Any] | None = None
         # FIXME(benm): Is there a way that we can load all physical topics for all logical
         # topics in a region without reading every file everytime?
         for topic in topic_files:
@@ -146,17 +198,29 @@ class LogicalTopicEntry:
             )
             # If there's no explicit logical topic, assume its the physical topic name
             logical_topic_name = data.get("logical_topic", None) or topic.stem
-            if logical_topic_name != self.name:
+            # Disabled physical topics are not appended to the physical topic backend
+            topic_is_disabled = resolve_default(defaults, data, "disabled", False)
+            if logical_topic_name != self.name or topic_is_disabled:
                 continue
+
+            overrides = {k: data[k] for k in CLIENT_OVERRIDE_KEYS if k in data}
+            if physical_topic_overrides is None:
+                physical_topic_overrides = overrides
+            elif overrides != physical_topic_overrides:
+                raise ValueError(
+                    f"Logical topics {logical_topic_name} in region "
+                    f"{region} has multiple physical topics with different client configs."
+                )
             cluster_name = resolve_default(defaults, data, "cluster", "")
             entry = PhysicalTopicEntry(
                 cluster=cluster_name, topic_name_override=topic_name_override
             )
             if data.get("producer_logical_topic", False):
                 self.producer_physical_topic_override.append(entry)
-            # Disabled physical topics are not appended to the physical topic backend
-            elif not resolve_default(defaults, data, "disabled", False):
+            else:
                 self.physical_topics.append(entry)
+        if physical_topic_overrides:
+            self._apply_client_regional_overrides(physical_topic_overrides)
         return self
 
 
