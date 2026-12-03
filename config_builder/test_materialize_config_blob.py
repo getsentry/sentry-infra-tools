@@ -311,6 +311,109 @@ def test_cluster_config_passthrough(config_dirs: Path) -> None:
     assert clusters["cluster2"]["config"] == {"bootstrap.servers": "b3:9092"}
 
 
+def test_cluster_client_config(config_dirs: Path) -> None:
+    write_yaml(
+        config_dirs / "clusters" / "defaults" / "defaults.yaml",
+        {
+            "consumer_config_overrides": {
+                "taskbroker": {
+                    "auto.offset.reset": "earliest",
+                    "session.timeout.ms": "6000",
+                }
+            }
+        },
+    )
+    write_yaml(
+        config_dirs / "clusters" / "region1.yaml",
+        {
+            "cluster1": {"brokers": ["b1:9092"]},
+            # A cluster's own value replaces the default, like `config`
+            "cluster2": {
+                "brokers": ["b3:9092"],
+                "consumer_config_overrides": {
+                    "taskbroker": {"session.timeout.ms": "9000"}
+                },
+                "producer_config_overrides": {
+                    "taskbroker": {"message.max.bytes": "5000000"}
+                },
+            },
+        },
+    )
+    write_yaml(
+        config_dirs / "logical" / "topic-b.yaml",
+        {
+            "schema": "schema-b",
+            "consumer_config_overrides": {
+                "taskbroker": {"auto.offset.reset": "latest"}
+            },
+        },
+    )
+    blob = make_blob(config_dirs)
+    out = blob.to_dict()["arroyo_config_blob"]
+    topics = out["topics"]
+
+    assert topics["topic-a"]["consumer_config_overrides"] == {
+        "snuba": {"max.poll.interval.ms": "60000"},
+        "taskbroker": {"auto.offset.reset": "earliest", "session.timeout.ms": "6000"},
+    }
+    assert topics["topic-a"]["producer_config_overrides"] == {}
+    assert topics["topic-a-2"]["consumer_config_overrides"] == {
+        "snuba": {"max.poll.interval.ms": "60000"},
+        "taskbroker": {"session.timeout.ms": "9000"},
+    }
+    # The topic's own keys win over the cluster's
+    assert topics["topic-b"]["consumer_config_overrides"] == {
+        "taskbroker": {"session.timeout.ms": "9000", "auto.offset.reset": "latest"}
+    }
+    assert topics["topic-b"]["producer_config_overrides"] == {
+        "taskbroker": {"message.max.bytes": "5000000"}
+    }
+    assert "consumer_config_overrides" not in out["clusters"]["cluster2"]
+    # topic-a-2 and topic-b share cluster2's settings, but not its dicts
+    assert "&id" not in yaml.safe_dump(out)
+    # Calling it again must not change anything
+    assert blob.to_dict()["arroyo_config_blob"] == out
+
+
+def test_cluster_client_config_producer_cutover(config_dirs: Path) -> None:
+    write_yaml(
+        config_dirs / "clusters" / "region1.yaml",
+        {
+            "cluster1": {
+                "brokers": ["b1:9092"],
+                "consumer_config_overrides": {
+                    "taskbroker": {"session.timeout.ms": "1"}
+                },
+                "producer_config_overrides": {"taskbroker": {"linger.ms": "1"}},
+            },
+            "cluster2": {
+                "brokers": ["b3:9092"],
+                "consumer_config_overrides": {
+                    "taskbroker": {"session.timeout.ms": "2"}
+                },
+                "producer_config_overrides": {"taskbroker": {"linger.ms": "2"}},
+            },
+        },
+    )
+    # topic-b is on cluster2, with a producer cutover to cluster1
+    write_yaml(
+        config_dirs / "physical" / "region1" / "topic-b-new.yaml",
+        {
+            "cluster": "cluster1",
+            "logical_topic": "topic-b",
+            "producer_logical_topic": True,
+        },
+    )
+    topic_b = make_blob(config_dirs).to_dict()["arroyo_config_blob"]["topics"][
+        "topic-b"
+    ]
+    # Consumers still read cluster2; producers write to cluster1
+    assert topic_b["consumer_config_overrides"] == {
+        "taskbroker": {"session.timeout.ms": "2"}
+    }
+    assert topic_b["producer_config_overrides"] == {"taskbroker": {"linger.ms": "1"}}
+
+
 def test_config_blob_missing_region(config_dirs: Path) -> None:
     with pytest.raises(ValueError):
         make_blob(config_dirs, "region2")
