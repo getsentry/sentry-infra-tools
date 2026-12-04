@@ -1,3 +1,9 @@
+## 1.42.6
+
+### New Features ✨
+
+- (config_blob) Apply client config overrides to topics by @lvthanh03 in [#300](https://github.com/getsentry/sentry-infra-tools/pull/300)
+
 ## 1.42.5
 
 ### New Features ✨
