@@ -252,6 +252,7 @@ class ConfigBlob:
         """
         # FIXME(bmckerry): Delete after slicing is supported by Arroyo reloading clients.
         self._split_sliced_topics()
+        self._apply_cluster_client_config()
 
         dict_clusters = {
             name: asdict(cluster) for name, cluster in self.clusters.items()
@@ -276,6 +277,14 @@ class ConfigBlob:
         defaults = load_defaults(cluster_dir)
         with open(cluster_file, "r") as f:
             data = yaml.safe_load(f)
+        # Per-app client settings for every topic on the cluster
+        self._cluster_client_config: dict[str, dict[str, Any]] = {
+            cluster: {
+                k: resolve_default(defaults, conf, k, {})
+                for k in ("producer_config_overrides", "consumer_config_overrides")
+            }
+            for cluster, conf in data.items()
+        }
         return {
             cluster: ClusterEntry(
                 config={
@@ -287,6 +296,28 @@ class ConfigBlob:
             )
             for cluster, conf in data.items()
         }
+
+    def _apply_cluster_client_config(self) -> None:
+        """
+        Merges each cluster's client settings into the topics on it: consumer settings
+        from the cluster consumers read, producer settings from the cluster producers write to.
+        """
+        for topic in self.topics.values():
+            producer_physical_topics = (
+                topic.producer_physical_topic_override or topic.physical_topics
+            )
+            for key, physical_topics in (
+                ("consumer_config_overrides", topic.physical_topics),
+                ("producer_config_overrides", producer_physical_topics),
+            ):
+                if physical_topics:
+                    cluster = physical_topics[0].cluster
+                    value = self._cluster_client_config.get(cluster, {}).get(key, {})
+                    setattr(
+                        topic,
+                        key,
+                        deep_merge_dicts(deepcopy(value), getattr(topic, key)),
+                    )
 
     def _load_topics(
         self,
