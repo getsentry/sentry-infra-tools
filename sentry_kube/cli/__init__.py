@@ -41,7 +41,6 @@ class CliContext:
     quiet_mode: bool
     service_monitors: MappingProxyType
     stage: str = "production"
-    service_class: Optional[str] = None
     cluster: Optional[Cluster] = None
 
 
@@ -169,7 +168,6 @@ Valid regions for stage '{stage}':
         )
 
         context_name = cluster.services_data["context"]
-        service_class = customer_config.k8s_config.service_class
 
         if ctx.invoked_subcommand == "argocd-sync":
             # ArgoCD runs on the region's default cluster and manages the others as spokes.
@@ -209,7 +207,6 @@ Valid regions for stage '{stage}':
                 quiet_mode=quiet,
                 service_monitors=customer_config.service_monitors,
                 stage=stage,
-                service_class=service_class,
             )
             return
 
@@ -224,7 +221,6 @@ Valid regions for stage '{stage}':
             cluster=cluster,
             service_monitors=customer_config.service_monitors,
             stage=stage,
-            service_class=service_class,
         )
 
         os.environ["KUBECONFIG"] = kubeconfig = ensure_iap_tunnel(ctx)
