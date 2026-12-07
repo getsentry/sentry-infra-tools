@@ -672,5 +672,9 @@ def test_cordoned_at_reads_the_unschedulable_taint() -> None:
         }
     }
     assert _cordoned_at(node) == 600
+    node["spec"]["taints"].append(
+        {"key": "ToBeDeletedByClusterAutoscaler", "value": "1796661626"}
+    )
+    assert _cordoned_at(node) is None
     assert _cordoned_at({"spec": {"unschedulable": True}}) is None
     assert _cordoned_at({}) is None

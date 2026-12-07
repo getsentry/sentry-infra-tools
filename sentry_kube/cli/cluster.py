@@ -224,19 +224,23 @@ def _logger(path: Optional[Path] = None) -> Callable[[str], None]:
 
 
 UNSCHEDULABLE_TAINT = "node.kubernetes.io/unschedulable"
+SCALE_DOWN_TAINT = "ToBeDeletedByClusterAutoscaler"
 
 
 def _cordoned_at(node: Mapping[str, Any]) -> Optional[float]:
-    """When the node was cordoned, from the taint Kubernetes adds for it."""
-    for taint in node.get("spec", {}).get("taints") or []:
-        if taint.get("key") == UNSCHEDULABLE_TAINT and taint.get("timeAdded"):
-            try:
-                return datetime.fromisoformat(
-                    taint["timeAdded"].replace("Z", "+00:00")
-                ).timestamp()
-            except ValueError:
-                return None
-    return None
+    """
+    When the node was cordoned, from the taint Kubernetes adds for it. Not
+    for a node the autoscaler is removing: that is a scale-down, gone in
+    minutes, and would pass for a drain in the longest-cordoned figure.
+    """
+    taints = {t.get("key"): t for t in node.get("spec", {}).get("taints") or []}
+    added = taints.get(UNSCHEDULABLE_TAINT, {}).get("timeAdded")
+    if SCALE_DOWN_TAINT in taints or not added:
+        return None
+    try:
+        return datetime.fromisoformat(added.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
 
 
 def _kube_nodes(kube_client: kubernetes.client.ApiClient) -> List[Node]:
