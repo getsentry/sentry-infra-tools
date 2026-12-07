@@ -197,10 +197,10 @@ sentry-kube -C us cluster watch                    # follow a rollout from anoth
 
 `cluster upgrade` does the control plane first, then node pools one at a
 time. Each step is started with `--async` and polled through the API, so
-gcloud's one hour wait and your terminal's auth session don't matter once a
-step has started. A pool is only done when every node's kubelet reports the
-target version: the pool's own version flips the moment its operation starts
-and stays there even if the operation fails. A failed operation (zone
+gcloud's one hour wait doesn't matter once a step has started. A pool is only
+done when every node's kubelet reports the target version and the pool's own
+version does too. That one flips the moment its operation starts, and after a
+failed operation it can read either way, so neither is trusted alone. A failed operation (zone
 stockout, autoscaler racing it) is retried on the same pool, which only
 touches the nodes still behind. Pools that already have an upgrade running
 are picked up after the rest, and pools the autoscaler deleted mid-run are
@@ -220,9 +220,23 @@ Useful flags:
   Nodes are reimaged in place, no spare VM is needed, which is the way
   through a zone stockout. The pool's original surge settings are restored
   after its operation finishes (GKE refuses the change while one runs).
+  `--max-unavailable N` takes N nodes of a pool out at once instead of one,
+  for pools too big to walk a node at a time.
   Avoid it on one or two node pools that carry a real workload.
+  GKE only reuses the VM on CPU pools of standard VMs. On pools with GPUs or
+  Spot VMs it deletes and re-creates each node, and a stockout can then cost
+  the pool a node unless a reservation holds the capacity. The mode also
+  never adds a node, so a pool pinned to a full reservation has nowhere to
+  put the pods of the node being upgraded. The plan prints a warning for
+  each of these before you confirm.
 - `--dry-run` prints the gcloud commands. `--max-attempts` and `--interval`
-  tune retries and polling.
+  tune retries and polling. A failed operation that upgraded at least one
+  node does not count as an attempt, so a big autoscaled pool gets through
+  as many interruptions as it takes.
+- A pool is done when every kubelet reports the target and the pool's own
+  version does. If an operation fails after its last node, the pool's
+  version stays behind; the run starts one more operation, which replaces
+  no nodes and sets it.
 
 A run is built to be left alone and to be resumed:
 
@@ -231,6 +245,15 @@ A run is built to be left alone and to be resumed:
   hours.
 - An operation that is still `PENDING` holds its pool the same as a running
   one, and is waited on.
+- When the GCP session ends, every token refresh is refused. The run holds
+  there, rings the bell and asks whether to re-authenticate. `y` runs
+  `gcloud auth login --update-adc` (skipped if you already logged in from
+  another terminal), checks that both gcloud's and the application default
+  credentials refresh, and carries on from the call that failed. `n`, or no
+  terminal to ask on, ends the run with how to resume. `--yes` doesn't answer
+  this prompt. Operations already started keep running while it waits. A
+  login made while the old session is still alive doesn't outlast it, so
+  there is no point logging in early: wait for the prompt.
 - Every run is logged to `~/.cache/sentry-kube/cluster-upgrade/` (under
   `$XDG_CACHE_HOME` if set), one file per run named for the project,
   location, cluster and start time. It has what the terminal showed plus a
@@ -242,12 +265,20 @@ A run is built to be left alone and to be resumed:
   plan and, after you confirm, restores it once the pool's operation has
   finished. That works with or without the flag, and also when the cluster
   is already at the target version.
+- Several runs can work one cluster at once on different `--pool` sets. Each
+  saved record names the run that wrote it, so a run never restores or
+  upgrades a pool another live run holds. A rerun picks its own interrupted
+  pool back up first and waits on that pool's operation before it starts
+  the next one.
 
 If the run is interrupted, operations already started keep going. Re-running
 the same command resumes: finished pools are skipped, running ones are waited
 on. `cluster watch` shows running operations with elapsed time, live new/old
-kubelet counts, cordoned nodes and PDB delay, plus any pool that reports the
-target version but still runs old nodes.
+kubelet counts, cordoned nodes, how long the longest of them has been
+cordoned, and PDB delay, plus any pool that reports the target version but
+still runs old nodes. PDB delay only moves when a node finishes, so a stuck
+drain shows up as a node cordoned for most of an hour (GKE evicts regardless
+of PDBs after 60 minutes).
 
 ## Environment Variables
 

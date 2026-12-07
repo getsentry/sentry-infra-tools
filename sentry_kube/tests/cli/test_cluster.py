@@ -6,13 +6,15 @@ import click
 import pytest
 from click.testing import CliRunner
 
-from libsentrykube.gke_upgrade import Clients, Node
+from libsentrykube.gke_upgrade import Clients, Node, SessionEnded
 from sentry_kube.cli.cluster import (
+    _cordoned_at,
     _logger,
     cache_dir,
     cluster,
     old_node_counts,
     plan_upgrade,
+    reauth_prompt,
     version_key,
 )
 
@@ -258,6 +260,7 @@ def test_upgrade_confirmed(mocks) -> None:
         "interval": 60,
         "max_attempts": 3,
         "fixed_capacity": False,
+        "max_unavailable": 1,
         "dry_run": False,
     }
     assert runner.restored
@@ -267,7 +270,10 @@ def test_upgrade_declined(mocks) -> None:
     FakeRunner.stale_surge = ["pool-b"]
     run = invoke("upgrade", "1.2.4", input="n\n")
     assert run.exit_code == 1
-    assert "node pool pool-b: restore the surge settings" in run.output
+    assert (
+        "node pool pool-b: put back the surge settings a stopped run changed"
+        in run.output
+    )
     assert runner_calls() == []
     assert not FakeRunner.instances[0].restored
 
@@ -280,7 +286,10 @@ def test_upgrade_already_current_still_restores_surge(mocks) -> None:
     assert run.exit_code == 0, run.output
     assert "already at 1.2.4" in run.output
     assert "Upgrade plan" not in run.output
-    assert "node pool pool-b: restore the surge settings" in run.output
+    assert (
+        "node pool pool-b: put back the surge settings a stopped run changed"
+        in run.output
+    )
     assert "Proceed?" in run.output
     assert runner_calls() == []
     assert FakeRunner.instances[0].restored
@@ -477,3 +486,191 @@ def test_upgrade_dry_run_does_not_log_to_file(mocks) -> None:
     run = invoke("upgrade", "1.2.4", "--dry-run")
     assert run.exit_code == 0, run.output
     assert "Logging to" not in run.output
+
+
+class Reauth:
+    """reauth_prompt with its terminal, credential check and login scripted."""
+
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        answers: list[bool],
+        works: list[bool],
+        tty: bool = True,
+    ) -> None:
+        self.answers = answers
+        self.works = works
+        self.logins = 0
+        self.reconnects = 0
+        self.log: list[str] = []
+        module = "sentry_kube.cli.cluster"
+        monkeypatch.setattr(f"{module}.sys.stdin.isatty", lambda: tty, raising=False)
+        monkeypatch.setattr(f"{module}.click.confirm", self.confirm)
+        monkeypatch.setattr(f"{module}._credentials_work", lambda: self.works.pop(0))
+        monkeypatch.setattr(f"{module}._login", self.login)
+        self.reauth = reauth_prompt(self.log.append, self.reconnect)
+
+    def confirm(self, text: str, default: Any = False) -> bool:
+        assert default is None  # Enter alone must not answer for the operator
+        return self.answers.pop(0)
+
+    def login(self) -> None:
+        self.logins += 1
+
+    def reconnect(self) -> None:
+        self.reconnects += 1
+
+
+def test_reauth_logs_in_and_carries_on(monkeypatch) -> None:
+    r = Reauth(monkeypatch, answers=[True], works=[False, True])
+    assert r.reauth() is True
+    assert (r.logins, r.reconnects) == (1, 1)
+    assert r.log == ["credentials accepted again, carrying on"]
+
+
+def test_reauth_skips_the_login_when_already_logged_in_elsewhere(monkeypatch) -> None:
+    r = Reauth(monkeypatch, answers=[True], works=[True, True])
+    assert r.reauth() is True
+    assert (r.logins, r.reconnects) == (0, 1)
+
+
+def test_reauth_asks_again_while_credentials_are_still_refused(monkeypatch) -> None:
+    r = Reauth(monkeypatch, answers=[True, True], works=[False, False, False, True])
+    assert r.reauth() is True
+    assert (r.logins, r.reconnects) == (2, 1)
+    assert r.log[0] == "credentials are still refused"
+
+
+def test_reauth_declined_gives_up(monkeypatch) -> None:
+    r = Reauth(monkeypatch, answers=[False], works=[])
+    assert r.reauth() is False
+    assert (r.logins, r.reconnects) == (0, 0)
+
+
+def test_reauth_without_a_terminal_gives_up(monkeypatch) -> None:
+    r = Reauth(monkeypatch, answers=[], works=[], tty=False)
+    assert r.reauth() is False
+    assert (r.logins, r.reconnects) == (0, 0)
+
+
+def test_session_ended_before_the_run_is_a_plain_error(mocks) -> None:
+    def refused() -> Any:
+        raise SessionEnded()
+
+    clients = Clients(
+        get_cluster=refused,
+        list_ops=lambda: [],
+        list_nodes=lambda: [],
+        gcloud=lambda argv: (0, ""),
+    )
+    with patch("sentry_kube.cli.cluster.make_clients", return_value=clients):
+        run = invoke("upgrade", "1.2.4", "--yes")
+    assert run.exit_code == 1
+    assert "GCP credentials expired" in run.output
+    assert "Traceback" not in run.output
+
+
+def test_upgrade_max_unavailable_reaches_the_runner(mocks) -> None:
+    mocks.state.cluster = gke_cluster(master="1.2.4", nodes="1.2.3")
+    mocks.state.nodes = nodes_for(mocks.state.cluster)
+    run = invoke(
+        "upgrade",
+        "1.2.4",
+        "--pools-only",
+        "--fixed-capacity",
+        "--max-unavailable",
+        "2",
+        "--yes",
+    )
+    assert run.exit_code == 0, run.output
+    assert "max surge 0 / max unavailable 2" in run.output
+    assert FakeRunner.instances[0].kwargs["max_unavailable"] == 2
+
+
+def test_upgrade_max_unavailable_needs_fixed_capacity(mocks) -> None:
+    run = invoke("upgrade", "1.2.4", "--pools-only", "--max-unavailable", "2", "--yes")
+    assert run.exit_code == 2
+    assert "--max-unavailable needs --fixed-capacity" in run.output
+    assert not FakeRunner.instances
+
+
+def test_fixed_capacity_plan_warns_about_pools_that_lose_capacity(mocks) -> None:
+    mocks.state.cluster["nodePools"][0]["config"] = {"spot": True}
+    mocks.state.cluster["nodePools"][0]["version"] = "1.2.2"
+    run = invoke("upgrade", "1.2.4", "--fixed-capacity", input="n\n")
+    assert "warning: node pool pool-a: Spot VMs" in run.output
+    assert "warning: node pool pool-b" not in run.output
+    assert runner_calls() == []
+
+
+def test_fixed_capacity_plan_warns_about_a_full_reservation(mocks) -> None:
+    pool = mocks.state.cluster["nodePools"][0]
+    pool["version"] = "1.2.2"
+    pool["locations"] = ["region-a-b"]
+    pool["config"] = {
+        "reservationAffinity": {
+            "consumeReservationType": "SPECIFIC_RESERVATION",
+            "values": ["brokers"],
+        }
+    }
+    with patch(
+        "sentry_kube.cli.cluster.get_reservation_usage", return_value=(32, 32)
+    ) as usage:
+        run = invoke("upgrade", "1.2.4", "--fixed-capacity", input="n\n")
+    usage.assert_called_once_with("project-a", "region-a-b", "brokers")
+    assert "reservation brokers is full (32 of 32 in region-a-b)" in run.output
+
+
+def test_reservation_that_cannot_be_read_does_not_stop_the_plan(mocks) -> None:
+    pool = mocks.state.cluster["nodePools"][0]
+    pool["version"] = "1.2.2"
+    pool["locations"] = ["region-a-b"]
+    pool["config"] = {
+        "reservationAffinity": {
+            "consumeReservationType": "SPECIFIC_RESERVATION",
+            "values": ["brokers"],
+        }
+    }
+    with patch(
+        "sentry_kube.cli.cluster.get_reservation_usage", side_effect=RuntimeError("403")
+    ):
+        run = invoke("upgrade", "1.2.4", "--fixed-capacity", "--yes")
+    assert run.exit_code == 0, run.output
+    assert "warning" not in run.output
+
+
+def test_plan_says_when_saved_surge_settings_stay_put(mocks) -> None:
+    mocks.state.cluster = gke_cluster(master="1.2.4", nodes="1.2.4")
+    mocks.state.nodes = nodes_for(mocks.state.cluster)
+    mocks.state.ops = [
+        {
+            "name": "op-1",
+            "status": "RUNNING",
+            "operationType": "UPGRADE_NODES",
+            "targetLink": "x/clusters/cluster-a/nodePools/pool-b",
+        }
+    ]
+    FakeRunner.stale_surge = ["pool-b"]
+    run = invoke("upgrade", "1.2.4", input="y\n")
+    assert run.exit_code == 0, run.output
+    assert (
+        "node pool pool-b: surge settings a stopped run changed stay as they are"
+        in run.output
+    )
+
+
+def test_cordoned_at_reads_the_unschedulable_taint() -> None:
+    node = {
+        "spec": {
+            "taints": [
+                {"key": "other", "timeAdded": "2026-12-05T00:00:00Z"},
+                {
+                    "key": "node.kubernetes.io/unschedulable",
+                    "timeAdded": "1970-01-01T00:10:00Z",
+                },
+            ]
+        }
+    }
+    assert _cordoned_at(node) == 600
+    assert _cordoned_at({"spec": {"unschedulable": True}}) is None
+    assert _cordoned_at({}) is None
