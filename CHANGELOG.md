@@ -1,3 +1,13 @@
+## 1.43.0
+
+### New Features ✨
+
+- (cluster) Various cluster upgrade improvements by @chazdnato in [#303](https://github.com/getsentry/sentry-infra-tools/pull/303)
+
+### Bug Fixes 🐛
+
+- (run-pod) Use the consolidated getsentry web deployment on single-tenant by @mwarkentin with @sentry-junior in [#302](https://github.com/getsentry/sentry-infra-tools/pull/302)
+
 ## 1.42.6
 
 ### New Features ✨
