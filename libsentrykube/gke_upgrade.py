@@ -23,16 +23,24 @@ Lessons from the CVE-2026-98432 rollout (ops#24956) that shape this module:
   the GKE API killed a run mid-upgrade, so every read is retried.
 - An operation can sit in PENDING for a while after it is started. It holds
   the pool just like a RUNNING one.
+- The GCP session ends mid-rollout: every refresh is refused from then on,
+  and a login made while the old session was still alive does not outlast it.
+  Dying there left a pool flipped to fixed capacity and let a shell loop walk
+  into the next cluster. The run now holds on a refused credential, asks for a
+  login and carries on from the call that failed.
 """
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import fcntl
 import json
+import os
 import socket
 import ssl
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional, Protocol, TypeVar
@@ -51,6 +59,8 @@ class Node:
     pool: str
     kubelet_version: str
     unschedulable: bool = False
+    # When the node was cordoned (epoch seconds), if it says.
+    cordoned_at: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -58,15 +68,23 @@ class PoolNodes:
     new: int = 0
     old: int = 0
     cordoned: int = 0
+    # When the longest-cordoned node was cordoned (epoch seconds).
+    cordoned_since: Optional[float] = None
 
     @property
     def total(self) -> int:
         return self.new + self.old
 
+    def cordoned_minutes(self, now: float) -> Optional[int]:
+        if self.cordoned_since is None:
+            return None
+        return max(0, int((now - self.cordoned_since) // 60))
+
 
 def pool_nodes(nodes: Iterable[Node], pool: str, version: str) -> PoolNodes:
     target = version if version.startswith("v") else f"v{version}"
     new = old = cordoned = 0
+    since: Optional[float] = None
     for node in nodes:
         if node.pool != pool:
             continue
@@ -76,7 +94,11 @@ def pool_nodes(nodes: Iterable[Node], pool: str, version: str) -> PoolNodes:
             old += 1
         if node.unschedulable:
             cordoned += 1
-    return PoolNodes(new=new, old=old, cordoned=cordoned)
+            if node.cordoned_at is not None:
+                since = (
+                    node.cordoned_at if since is None else min(since, node.cordoned_at)
+                )
+    return PoolNodes(new=new, old=old, cordoned=cordoned, cordoned_since=since)
 
 
 def op_target(op: Mapping[str, Any]) -> str:
@@ -126,19 +148,121 @@ def surge_settings(pool: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+SPECIFIC_RESERVATION = "SPECIFIC_RESERVATION"
+
+
+def fixed_capacity_risks(
+    pool: Mapping[str, Any],
+    reservation_usage: Optional[Callable[[str, str], Optional[tuple[int, int]]]] = None,
+) -> list[str]:
+    """
+    Why max surge 0 may not keep this pool's capacity, or its pods running.
+
+    GKE reuses the VM only on CPU pools of standard VMs. It deletes and
+    re-creates the VM on pools with accelerators or Spot VMs, and that
+    capacity is gone in a stockout unless a reservation holds it. A pool
+    pinned to a reservation that is full cannot grow either, so the pods of
+    the node being upgraded have nowhere to go unless other nodes have room.
+    `reservation_usage(reservation, zone)` gives (count, in use), None if
+    unknown.
+    """
+    config = pool.get("config", {})
+    affinity = config.get("reservationAffinity", {})
+    pinned = affinity.get("consumeReservationType") == SPECIFIC_RESERVATION
+    risks = []
+    recreated = "GKE deletes and re-creates each node instead of reusing its VM"
+    if config.get("spot") or config.get("preemptible"):
+        risks.append(f"Spot VMs: {recreated}, and nothing holds the capacity")
+    elif config.get("accelerators") and not pinned:
+        risks.append(
+            f"GPUs without a specific reservation: {recreated}, "
+            "so a stockout can cost the pool a node"
+        )
+    if pinned:
+        for reservation in affinity.get("values", []):
+            for location in pool.get("locations", []):
+                usage = reservation_usage and reservation_usage(reservation, location)
+                if usage and usage[1] >= usage[0]:
+                    risks.append(
+                        f"reservation {reservation.rsplit('/', 1)[-1]} is full "
+                        f"({usage[1]} of {usage[0]} in {location}): the pool cannot "
+                        "add a node, so pods of the node being upgraded stay Pending "
+                        "unless other nodes have room, and a PDB can then hold each "
+                        "drain for up to an hour"
+                    )
+    return risks
+
+
+def _http_status(exc: BaseException) -> int:
+    """The HTTP status an API error carries, 0 if none; the clients differ."""
+    status = getattr(getattr(exc, "resp", None), "status", None)
+    if status is None:
+        status = getattr(exc, "status", None)
+    try:
+        return int(status)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0
+
+
+# What gcloud and google.auth say when the session has ended and a token
+# refresh is refused.
+AUTH_FAILURE_TEXT = (
+    "reauthentication failed",
+    "reauthentication is needed",
+    "reauthentication required",
+    "problem refreshing your current auth tokens",
+    "invalid_grant",
+    "invalid_rapt",
+)
+
+
+SESSION_ENDED = (
+    "GCP credentials expired. Operations already started keep running. "
+    "Log in (`gcloud auth login --update-adc`) and re-run the same command to "
+    "resume; that also restores any surge settings this run left flipped."
+)
+
+
+class SessionEnded(RuntimeError):
+    """The credentials are refused and nobody logged in again."""
+
+    def __init__(self) -> None:
+        super().__init__(SESSION_ENDED)
+
+
+def is_auth_failure_text(text: str) -> bool:
+    lowered = text.lower()
+    return any(marker in lowered for marker in AUTH_FAILURE_TEXT)
+
+
+def is_auth_failure(exc: BaseException) -> bool:
+    """
+    Whether an error means the GCP credentials are no longer accepted: a
+    refused token refresh from google.auth, or a 401 from the GKE or
+    Kubernetes API. The Kubernetes client swallows a failing token plugin and
+    sends its expired token, so there the 401 is all that shows.
+    """
+    seen: set[int] = set()
+    current: Optional[BaseException] = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if _http_status(current) == 401:
+            return True
+        if type(current).__name__ in ("RefreshError", "ReauthFailError"):
+            return True
+        if is_auth_failure_text(str(current)):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def is_transient(exc: BaseException) -> bool:
     """
     Whether an API error is worth retrying: a 5xx or 429 from the GKE or
     Kubernetes API (their clients carry the status in different places), or
     the network giving out underneath them.
     """
-    status = getattr(getattr(exc, "resp", None), "status", None)
-    if status is None:
-        status = getattr(exc, "status", None)
-    try:
-        code = int(status)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        code = 0
+    code = _http_status(exc)
     if code:
         return code == 429 or code >= 500
     if isinstance(exc, (ConnectionError, TimeoutError, socket.gaierror, ssl.SSLError)):
@@ -159,12 +283,43 @@ class SurgeStore(Protocol):
 
     def pools(self) -> list[str]: ...
 
+    def owned_elsewhere(self, pool: str) -> bool: ...
+
+
+def process_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
 
 class FileSurgeStore:
-    """A SurgeStore in one JSON file, one per cluster."""
+    """
+    A SurgeStore in one JSON file, one per cluster. Several runs on one
+    cluster share it, so every change is made under a file lock, and each
+    record carries the pid of the run that wrote it: a record whose run is
+    still alive belongs to that run and is not a leftover to put right.
+    """
 
-    def __init__(self, path: Path) -> None:
+    def __init__(
+        self,
+        path: Path,
+        owner: Optional[int] = None,
+        alive: Callable[[int], bool] = process_alive,
+    ) -> None:
         self.path = path
+        self.owner = os.getpid() if owner is None else owner
+        self.alive = alive
+
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[None]:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with open(f"{self.path}.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
 
     def _load(self) -> dict[str, dict[str, int]]:
         try:
@@ -176,27 +331,41 @@ class FileSurgeStore:
         if not data:
             self.path.unlink(missing_ok=True)
             return
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+        scratch = self.path.with_name(f"{self.path.name}.{self.owner}.tmp")
+        scratch.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+        os.replace(scratch, self.path)
 
     def get(self, pool: str) -> Optional[dict[str, int]]:
-        return self._load().get(pool)
+        record = self._load().get(pool)
+        if record is None:
+            return None
+        return {
+            "maxSurge": int(record["maxSurge"]),
+            "maxUnavailable": int(record["maxUnavailable"]),
+        }
 
     def put(self, pool: str, settings: Mapping[str, int]) -> None:
-        data = self._load()
-        data[pool] = {
-            "maxSurge": int(settings["maxSurge"]),
-            "maxUnavailable": int(settings["maxUnavailable"]),
-        }
-        self._save(data)
+        with self._locked():
+            data = self._load()
+            data[pool] = {
+                "maxSurge": int(settings["maxSurge"]),
+                "maxUnavailable": int(settings["maxUnavailable"]),
+                "pid": self.owner,
+            }
+            self._save(data)
 
     def drop(self, pool: str) -> None:
-        data = self._load()
-        if data.pop(pool, None) is not None:
-            self._save(data)
+        with self._locked():
+            data = self._load()
+            if data.pop(pool, None) is not None:
+                self._save(data)
 
     def pools(self) -> list[str]:
         return sorted(self._load())
+
+    def owned_elsewhere(self, pool: str) -> bool:
+        pid = self._load().get(pool, {}).get("pid")
+        return pid is not None and int(pid) != self.owner and self.alive(int(pid))
 
 
 @dataclass
@@ -212,6 +381,8 @@ class Clients:
     """
     Everything the runner needs from the outside world, so tests can drive it
     without GCP. `gcloud` runs an argv and returns (returncode, stderr).
+    `reauth` is asked to get working credentials back when they are refused;
+    it returns whether it did.
     """
 
     get_cluster: Callable[[], Mapping[str, Any]]
@@ -221,39 +392,76 @@ class Clients:
     log: Callable[[str], None] = print
     sleep: Callable[[float], None] = time.sleep
     now: Callable[[], float] = time.monotonic
+    wall: Callable[[], float] = time.time
+    reauth: Optional[Callable[[], bool]] = None
 
 
 def with_retries(clients: Clients, attempts: int = 8) -> Clients:
     """
     `clients` with its three reads retried on transient errors, backing off
     from 5s to a minute between tries (about four minutes in all by default).
+
+    Refused credentials are not a retry: the reads and `gcloud` hold there,
+    hand over to `clients.reauth` and make the same call again once it says
+    the credentials are back. If it says they are not, that call and every
+    later one end in SessionEnded without asking again, so cleanup on the way
+    out does not prompt a second time. Without a `reauth` the failure stands.
     """
+    gave_up = False
+
+    def reauthenticated(what: str, detail: str) -> bool:
+        nonlocal gave_up
+        if clients.reauth is None:
+            clients.log(f"GCP credentials refused while {what} ({detail})")
+            return False
+        if not gave_up:
+            clients.log(f"GCP credentials refused while {what} ({detail})")
+            gave_up = not clients.reauth()
+        if gave_up:
+            raise SessionEnded()
+        return True
 
     def retried(what: str, fn: Callable[[], T]) -> Callable[[], T]:
         def call() -> T:
             delay = 5.0
-            for attempt in range(1, attempts + 1):
+            attempt = 1
+            while True:
                 try:
                     return fn()
                 except Exception as e:
+                    summary = " ".join(str(e).split())[:160]
+                    if is_auth_failure(e):
+                        if reauthenticated(what, f"{type(e).__name__}: {summary}"):
+                            continue
+                        raise
                     if attempt == attempts or not is_transient(e):
                         raise
-                    summary = " ".join(str(e).split())[:160]
                     clients.log(
                         f"{what} failed ({type(e).__name__}: {summary}), "
                         f"retry {attempt}/{attempts - 1} in {int(delay)}s"
                     )
                     clients.sleep(delay)
                     delay = min(delay * 2, 60.0)
-            raise AssertionError("unreachable")
+                    attempt += 1
 
         return call
+
+    def gcloud(argv: Sequence[str]) -> tuple[int, str]:
+        # A command refused for its credentials changed nothing, so it is
+        # safe to run again.
+        while True:
+            code, err = clients.gcloud(argv)
+            if code == 0 or not is_auth_failure_text(err):
+                return code, err
+            if not reauthenticated("running gcloud", " ".join(err.split())[:160]):
+                return code, err
 
     return dataclasses.replace(
         clients,
         get_cluster=retried("reading the cluster", clients.get_cluster),
         list_ops=retried("listing operations", clients.list_ops),
         list_nodes=retried("listing nodes", clients.list_nodes),
+        gcloud=gcloud,
     )
 
 
@@ -267,6 +475,7 @@ class UpgradeRunner:
     interval: float = 60
     max_attempts: int = 3
     fixed_capacity: bool = False
+    max_unavailable: int = 1
     dry_run: bool = False
     surge_store: Optional[SurgeStore] = None
     results: list[PoolResult] = field(default_factory=list)
@@ -395,7 +604,11 @@ class UpgradeRunner:
                 )
                 continue
             busy = running_pool_ops(self.clients.list_ops(), self.cluster)
-            if name in busy and (queue and name not in deferred):
+            if (
+                name in busy
+                and (queue and name not in deferred)
+                and not self._resumable(name)
+            ):
                 self.clients.log(
                     f"pool {name}: upgrade already running, coming back to it"
                 )
@@ -405,9 +618,22 @@ class UpgradeRunner:
             self._upgrade_pool(current[name], adopt=busy.get(name))
         return self.results
 
+    def _resumable(self, name: str) -> bool:
+        """An earlier run of ours flipped this pool and stopped mid-upgrade."""
+        store = self.surge_store
+        return (
+            store is not None
+            and not self.dry_run
+            and store.get(name) is not None
+            and not store.owned_elsewhere(name)
+        )
+
     def pending_surge_restores(self) -> list[str]:
         """Pools whose surge settings an earlier run flipped and never restored."""
-        return self.surge_store.pools() if self.surge_store is not None else []
+        store = self.surge_store
+        if store is None:
+            return []
+        return [name for name in store.pools() if not store.owned_elsewhere(name)]
 
     def restore_surge_settings(self) -> None:
         """
@@ -417,7 +643,7 @@ class UpgradeRunner:
         """
         if self.surge_store is None or self.dry_run:
             return
-        saved_pools = self.surge_store.pools()
+        saved_pools = self.pending_surge_restores()
         if not saved_pools:
             return
         live = {p["name"]: p for p in self.clients.get_cluster().get("nodePools", [])}
@@ -432,7 +658,9 @@ class UpgradeRunner:
             if name in busy:
                 self.clients.log(
                     f"pool {name}: surge settings from an earlier run are still "
-                    "flipped, restoring once its upgrade finishes"
+                    "flipped and its upgrade is still running. They are put back "
+                    "when this run upgrades the pool, or by a later run once "
+                    "the upgrade has finished"
                 )
                 continue
             self._restore_surge(name, saved, surge_settings(live[name]))
@@ -474,20 +702,20 @@ class UpgradeRunner:
             if self.surge_store is not None and not self.dry_run
             else None
         )
-        if saved is not None:
+        if saved is not None and self.surge_store is not None:
+            if self.surge_store.owned_elsewhere(name):
+                self._record(name, "skipped", detail="another run is upgrading it")
+                return
             # An earlier run flipped this pool and died before restoring it.
             original.update(saved)
+            self.surge_store.put(name, saved)
         flip = (
             self.fixed_capacity
             and live["strategy"] == "SURGE"
-            and (live["maxSurge"], live["maxUnavailable"]) != (0, 1)
+            and (live["maxSurge"], live["maxUnavailable"]) != (0, self.max_unavailable)
         )
         counts = pool_nodes(self.clients.list_nodes(), name, self.version)
-        if (
-            adopt is None
-            and not counts.old
-            and (counts.total or pool["version"] == self.version)
-        ):
+        if adopt is None and not counts.old and pool["version"] == self.version:
             self._record(name, "done", detail="all nodes already on target")
             if saved is not None:
                 self._restore_surge(name, saved, live)
@@ -496,7 +724,15 @@ class UpgradeRunner:
             f"pool {name}: {pool['version']} -> {self.version}, "
             f"{counts.new} new / {counts.old} old nodes"
         )
+        if not counts.old:
+            # Only the pool's version is behind (its last operation failed
+            # after the nodes were done). No node is replaced, so no flip.
+            flip = False
         attempts = 0
+        # An attempt that upgraded a node is not counted, so a big pool gets
+        # through any number of interruptions. Each such attempt takes a node
+        # off the list, which bounds the starts.
+        starts_left = self.max_attempts + counts.total
         flipped = saved is not None
         try:
             if adopt is not None:
@@ -508,7 +744,7 @@ class UpgradeRunner:
                     self.clients.log(
                         f"pool {name}: that operation failed: {op_failure(op)}"
                     )
-            while attempts < self.max_attempts:
+            while attempts < self.max_attempts and starts_left > 0:
                 if not self._pool_exists(name):
                     self._record(
                         name,
@@ -525,7 +761,9 @@ class UpgradeRunner:
                     if self.surge_store is not None and not self.dry_run:
                         if saved is None:
                             self.surge_store.put(name, original)
-                    code, err = self._run(self._settings_argv(name, 0, 1))
+                    code, err = self._run(
+                        self._settings_argv(name, 0, self.max_unavailable)
+                    )
                     # A failed call may still have landed (timeout, 503), so
                     # the record stays and the restore below checks the pool.
                     flipped = True
@@ -536,6 +774,7 @@ class UpgradeRunner:
                             "its current surge settings"
                         )
                 attempts += 1
+                before = pool_nodes(self.clients.list_nodes(), name, self.version).new
                 started = self._start_pool_op(name)
                 if started is None:
                     if self.dry_run:
@@ -547,22 +786,35 @@ class UpgradeRunner:
                     self.clients.sleep(self.interval)
                     attempts -= 1
                     continue
+                starts_left -= 1
                 op = self._wait_for_op(name, started)
                 if op_failed(op):
                     self.clients.log(
                         f"pool {name}: attempt {attempts} failed: {op_failure(op)}"
                     )
+                    gained = (
+                        pool_nodes(self.clients.list_nodes(), name, self.version).new
+                        - before
+                    )
+                    if gained > 0:
+                        self.clients.log(
+                            f"pool {name}: it upgraded {gained} node(s) first, "
+                            "so it is not counted as a failed attempt"
+                        )
+                        attempts -= 1
                     if attempts < self.max_attempts:
                         self.clients.sleep(self.interval)
             if self._verified(name):
                 self._record(name, "done", attempts)
             else:
                 counts = pool_nodes(self.clients.list_nodes(), name, self.version)
+                behind = (
+                    f"{counts.old} nodes still behind"
+                    if counts.old
+                    else f"pool version still reads {self._pool(name).get('version')}"
+                )
                 self._record(
-                    name,
-                    "failed",
-                    attempts,
-                    f"{counts.old} nodes still behind after {attempts} attempts",
+                    name, "failed", attempts, f"{behind} after {attempts} attempts"
                 )
         finally:
             if flipped:
@@ -642,6 +894,9 @@ class UpgradeRunner:
             f"pool {pool}: {self._elapsed(started)}, {state}op {done}/{total}, "
             f"live {counts.new} new / {counts.old} old, {counts.cordoned} cordoned"
         )
+        cordoned_for = counts.cordoned_minutes(self.clients.wall())
+        if cordoned_for is not None:
+            line += f" (longest {cordoned_for}m)"
         pdb = metrics.get("NODE_PDB_DELAY_SECONDS", 0)
         if pdb:
             line += f", pdb delay {pdb // 60}m"
@@ -662,15 +917,13 @@ class UpgradeRunner:
 
     def _verified(self, pool: str) -> bool:
         """
-        Every node on the target. A pool with no nodes (scaled to zero) only
-        counts once its own version is the target, or nodes the autoscaler
-        adds later come up on the old image.
+        Every node on the target, and the pool's own version too. That stays
+        behind when an operation fails after its last node, and nodes the
+        autoscaler adds later then come up on the old image.
         """
         counts = pool_nodes(self.clients.list_nodes(), pool, self.version)
         if counts.old:
             return False
-        if counts.total:
-            return True
         versions = {
             p["name"]: p["version"]
             for p in self.clients.get_cluster().get("nodePools", [])
@@ -731,7 +984,8 @@ def watch_report(
     if running:
         lines.append("")
         lines.append(
-            f"{'RUNNING':<36} {'ELAPSED':>7} {'OP':>9} {'LIVE new/old':>13} {'CORDONED':>8}  PDB DELAY"
+            f"{'RUNNING':<36} {'ELAPSED':>7} {'OP':>9} {'LIVE new/old':>13} "
+            f"{'CORDONED':>8} {'LONGEST':>7}  PDB DELAY"
         )
         for pool, op in sorted(running.items(), key=lambda kv: op_started(kv[1])):
             m = op_metrics(op)
@@ -739,9 +993,12 @@ def watch_report(
             total = m.get("NODES_TOTAL", 0)
             elapsed = int((now - op_started(op)) // 60)
             pdb = m.get("NODE_PDB_DELAY_SECONDS", 0)
+            cordoned_for = c.cordoned_minutes(now)
+            longest = "-" if cordoned_for is None else f"{cordoned_for}m"
             lines.append(
                 f"{pool:<36} {elapsed:>6}m {min(m.get('NODES_COMPLETE', 0), total):>4}/{total:<4} "
-                f"{c.new:>6}/{c.old:<6} {c.cordoned:>8}  {str(pdb // 60) + 'm' if pdb else ''}"
+                f"{c.new:>6}/{c.old:<6} {c.cordoned:>8} {longest:>7}  "
+                f"{str(pdb // 60) + 'm' if pdb else ''}"
             )
     if stale:
         lines.append("")
