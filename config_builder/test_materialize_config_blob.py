@@ -100,7 +100,6 @@ def test_logical_topic_to_dict_omits_name() -> None:
         "consumer_config": {},
         "consumer_config_overrides": {},
         "physical_topics": [{"cluster": "c1"}],
-        "producer_physical_topic_override": [],
     }
 
 
@@ -128,6 +127,16 @@ def test_load_physical_topics_producer_override(tmp_path: Path) -> None:
     assert topic_a.producer_physical_topic_override == [
         PhysicalTopicEntry(cluster="cluster2", topic_name_override="topic-a-new")
     ]
+    assert topic_a.to_dict() == {
+        "producer_config": {},
+        "producer_config_overrides": {},
+        "consumer_config": {},
+        "consumer_config_overrides": {},
+        "physical_topics": [],
+        "producer_physical_topic_override": [
+            {"cluster": "cluster2", "topic_name_override": "topic-a-new"}
+        ],
+    }
 
     # A producer cutover for topic-a must not redirect other topics' producers
     topic_b = LogicalTopicEntry(name="topic-b", physical_topics=[])
@@ -285,7 +294,6 @@ def test_config_blob(config_dirs: Path) -> None:
         "consumer_config": {"auto.offset.reset": "earliest"},
         "consumer_config_overrides": {},
         "physical_topics": [{"cluster": "cluster2"}],
-        "producer_physical_topic_override": [],
     }
 
 

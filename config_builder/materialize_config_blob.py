@@ -160,16 +160,19 @@ class LogicalTopicEntry:
         ):
             return None
 
-        return {
+        topic = {
             "producer_config": self.producer_config,
             "producer_config_overrides": self.producer_config_overrides,
             "consumer_config": self.consumer_config,
             "consumer_config_overrides": self.consumer_config_overrides,
             "physical_topics": [pt.to_dict() for pt in self.physical_topics],
-            "producer_physical_topic_override": [
-                pt.to_dict() for pt in self.producer_physical_topic_override
-            ],
         }
+        # Arroyo treats even an empty override as one, so only write it when set
+        if self.producer_physical_topic_override:
+            topic["producer_physical_topic_override"] = [
+                pt.to_dict() for pt in self.producer_physical_topic_override
+            ]
+        return topic
 
     def load_physical_topics(self, physical_topic_dir: Path, region: str) -> Self:
         """
