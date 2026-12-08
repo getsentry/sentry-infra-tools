@@ -1,3 +1,9 @@
+## 1.43.1
+
+### Bug Fixes 🐛
+
+- (config_blob) Omit empty producer_physical_topic_override by @lvthanh03 in [#304](https://github.com/getsentry/sentry-infra-tools/pull/304)
+
 ## 1.43.0
 
 ### New Features ✨
