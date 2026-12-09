@@ -4,12 +4,14 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from yaml import safe_dump
 
 from libsentrykube.context import init_cluster_context
 from libsentrykube.helm import (
     HelmChart,
     HelmRelease,
     HelmStrategyStandard,
+    _render_values,
     materialize_values,
     render,
 )
@@ -116,11 +118,23 @@ def materialize(tmp_path: Path) -> Materialize:
             service_name: str,
             cluster_name: str,
             release: str | None = None,
+            namespace: str | None = None,
         ) -> list[RenderedRelease]:
-            return [r for r in releases if release is None or r[0].name == release]
+            return [
+                r
+                for r in releases
+                if (release is None or r[0].name == release)
+                and (namespace is None or r[0].namespace == namespace)
+            ]
+
+        expected: dict[str | None, set[str]] = {}
+        for helm_release, rendered in releases:
+            name = None if helm_release.name == "my_service" else helm_release.name
+            expected.setdefault(name, set()).update(p for p, _ in rendered)
 
         with (
             patch("libsentrykube.helm._render_values", side_effect=render_values),
+            patch("libsentrykube.helm._expected_values_files", return_value=expected),
             patch(
                 "libsentrykube.service.build_helm_materialized_directory",
                 side_effect=build_dir,
@@ -314,3 +328,114 @@ def test_materialize_values_removes_root_files_without_root_release(
     assert run([rel("production", {"values.yaml": "prod: 1\n"})]) is True
 
     assert sorted(p.name for p in service_dir.iterdir()) == ["production"]
+
+
+def test_materialize_values_keeps_non_values_files(materialize: Materialize) -> None:
+    service_dir, run = materialize
+    (service_dir / ".hidden").mkdir(parents=True)
+    (service_dir / ".hidden" / "values.yaml").write_text("keep: true\n")
+    (service_dir / ".gitkeep").write_text("")
+    (service_dir / ".old.yaml").write_text("keep: true\n")
+    (service_dir / "README.md").write_text("notes\n")
+    (service_dir / "values.yaml").write_text("stale: true\n")
+
+    assert run([rel("my_service", {"00.default.yaml": "a: 1\n"})]) is True
+
+    assert sorted(p.name for p in service_dir.iterdir()) == [
+        ".gitkeep",
+        ".hidden",
+        ".old.yaml",
+        "00.default.yaml",
+        "README.md",
+    ]
+    assert (service_dir / ".hidden" / "values.yaml").exists()
+
+
+def test_materialize_values_removes_stale_dirs_only_when_empty(
+    materialize: Materialize,
+) -> None:
+    service_dir, run = materialize
+    (service_dir / "old").mkdir(parents=True)
+    (service_dir / "old" / "values.yaml").write_text("stale: true\n")
+    (service_dir / "notes").mkdir()
+    (service_dir / "notes" / "values.yaml").write_text("stale: true\n")
+    (service_dir / "notes" / "README.md").write_text("notes\n")
+
+    assert run([rel("my_service", {"00.default.yaml": "a: 1\n"})]) is True
+
+    assert sorted(p.name for p in service_dir.iterdir()) == [
+        "00.default.yaml",
+        "notes",
+    ]
+    assert sorted(p.name for p in (service_dir / "notes").iterdir()) == ["README.md"]
+
+
+@pytest.fixture
+def pop_service(initialized_config_structure: str) -> Path:
+    """my_helm_service with a `pop` release in both the us and de namespaces."""
+    init_cluster_context("customer1", "cluster1")
+    service_path = (
+        Path(initialized_config_structure) / "k8s/helm_services/my_helm_service"
+    )
+    (service_path / "_helm.yaml").write_text(
+        safe_dump(
+            {
+                "releases": [
+                    {
+                        "name": "pop",
+                        "namespace": "us",
+                        "use": ["00.default.yaml", "50.us.yaml"],
+                    },
+                    {
+                        "name": "pop",
+                        "namespace": "de",
+                        "use": ["00.default.yaml", "50.de.yaml"],
+                    },
+                ]
+            }
+        )
+    )
+    (service_path / "00.default.yaml").write_text(
+        "release: {{ _helm.release }}\nkey1: {{ values.key1 }}\n"
+    )
+    (service_path / "50.us.yaml").write_text("region: us\n")
+    (service_path / "50.de.yaml").write_text("region: {{ values.only_in_de }}\n")
+    return service_path
+
+
+def test_materialize_values_namespace_run_skips_other_namespaces(
+    pop_service: Path,
+) -> None:
+    output_dir = build_helm_materialized_directory(
+        "customer1", "cluster1", "my_helm_service", release="pop"
+    )
+    (output_dir / "50.de.yaml").write_text("region: de\n")
+    (output_dir / "old.yaml").write_text("stale: true\n")
+
+    # 50.de.yaml would raise UndefinedError if the de release were rendered.
+    assert (
+        materialize_values("customer1", "my_helm_service", "cluster1", namespace="us")
+        is True
+    )
+
+    assert sorted(p.name for p in output_dir.iterdir()) == [
+        "00.default.yaml",
+        "50.de.yaml",
+        "50.us.yaml",
+    ]
+
+
+def test_same_name_releases_render_identical_shared_templates(
+    pop_service: Path,
+) -> None:
+    (pop_service / "50.de.yaml").write_text("region: de\n")
+    rendered = {
+        namespace: dict(
+            _render_values(
+                "customer1", "my_helm_service", "cluster1", namespace=namespace
+            )[0][1]
+        )
+        for namespace in ("us", "de")
+    }
+
+    assert rendered["us"]["00.default.yaml"] == rendered["de"]["00.default.yaml"]

@@ -1,6 +1,5 @@
 import base64
 import copy
-import shutil
 import subprocess
 import tempfile
 from collections import defaultdict
@@ -375,6 +374,45 @@ def render_values(
     return "\n".join([out_filter(v[1]) for _, rel in rendered for v in rel])
 
 
+def _materialize_rel_path(helm_release: HelmRelease, service_name: str) -> str | None:
+    return None if helm_release.name == service_name else helm_release.name
+
+
+def _expected_values_files(
+    region_name: str, service_name: str, cluster_name: str
+) -> dict[str | None, set[str]]:
+    """Maps each materialized directory to the file names its releases render."""
+    from libsentrykube.service import get_service_path, get_service_template_files
+
+    service_path = get_service_path(service_name, namespace="helm")
+    template_files = list(get_service_template_files(service_name, namespace="helm"))
+    expected: dict[str | None, set[str]] = defaultdict(set)
+    for helm_release in _helm_chart_ctx(region_name, service_name, cluster_name):
+        expected[_materialize_rel_path(helm_release, service_name)].update(
+            str(template.relative_to(service_path))
+            for template in helm_release.filter_template_files(
+                service_path, template_files
+            )
+        )
+    return dict(expected)
+
+
+def _remove_stale_values_files(directory: Path, keep: set[str]) -> bool:
+    from libsentrykube.service import TEMPLATE_SUFFIXES
+
+    removed = False
+    for path in directory.iterdir():
+        if (
+            path.is_file()
+            and not path.name.startswith(".")
+            and path.name.endswith(TEMPLATE_SUFFIXES)
+            and path.name not in keep
+        ):
+            path.unlink()
+            removed = True
+    return removed
+
+
 def materialize_values(
     region_name: str,
     service_name: str,
@@ -385,17 +423,17 @@ def materialize_values(
     from libsentrykube.service import build_helm_materialized_directory
 
     rv = False
-    expected_files: dict[str | bool, set[str]] = defaultdict(set)
-    output_dirs: dict[str | bool, Path] = {}
-    # Releases sharing a name across namespaces share a directory, so render
-    # every namespace and filter by namespace only when writing.
+    # Same-name releases in different namespaces share a directory.
+    expected_files = _expected_values_files(region_name, service_name, cluster_name)
+    output_dirs: dict[str | None, Path] = {}
     for helm_release, rendered_contents in _render_values(
-        region_name, service_name, cluster_name, release=release
+        region_name,
+        service_name,
+        cluster_name,
+        release=release,
+        namespace=namespace,
     ):
-        materialize_rel_path = helm_release.name != service_name and helm_release.name
-        expected_files[materialize_rel_path].update(p for p, _ in rendered_contents)
-        if namespace is not None and helm_release.namespace != namespace:
-            continue
+        materialize_rel_path = _materialize_rel_path(helm_release, service_name)
         output_dir = output_dirs[materialize_rel_path] = (
             build_helm_materialized_directory(
                 region_name, cluster_name, service_name, release=materialize_rel_path
@@ -415,23 +453,24 @@ def materialize_values(
                 rv = True
 
     if release is None and namespace is None:
-        # Unfiltered runs see every release, so anything none of them renders
-        # is stale, including root files when no release is named after the
-        # service.
         service_dir = output_dirs.setdefault(
-            False,
+            None,
             build_helm_materialized_directory(region_name, cluster_name, service_name),
         )
         for path in service_dir.iterdir():
-            if path.is_dir() and path.name not in expected_files:
-                shutil.rmtree(path)
-                rv = True
+            if (
+                path.is_dir()
+                and not path.name.startswith(".")
+                and path.name not in expected_files
+            ):
+                rv |= _remove_stale_values_files(path, set())
+                if not any(path.iterdir()):
+                    path.rmdir()
 
     for materialize_rel_path, output_dir in output_dirs.items():
-        for file in output_dir.iterdir():
-            if file.is_file() and file.name not in expected_files[materialize_rel_path]:
-                file.unlink()
-                rv = True
+        rv |= _remove_stale_values_files(
+            output_dir, expected_files.get(materialize_rel_path, set())
+        )
     return rv
 
 

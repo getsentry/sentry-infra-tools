@@ -567,6 +567,9 @@ def get_helm_service_data(
     return service_data, render_data
 
 
+TEMPLATE_SUFFIXES = (".yaml", ".yml", ".yaml.j2", ".yml.j2")
+
+
 def get_service_template_files(service_name, namespace: str | None = None):
     service_dir = get_service_path(service_name, namespace=namespace)
     if not service_dir.is_dir():
@@ -575,7 +578,7 @@ def get_service_template_files(service_name, namespace: str | None = None):
 
     for template in service_dir.iterdir():
         if not template.name.startswith("_") and template.name.endswith(
-            (".yaml", ".yml", ".yaml.j2", ".yml.j2")
+            TEMPLATE_SUFFIXES
         ):
             yield template
 
