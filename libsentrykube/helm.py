@@ -381,7 +381,6 @@ def _materialize_rel_path(helm_release: HelmRelease, service_name: str) -> str |
 def _expected_values_files(
     region_name: str, service_name: str, cluster_name: str
 ) -> dict[str | None, set[str]]:
-    """Maps each materialized directory to the file names its releases render."""
     from libsentrykube.service import get_service_path, get_service_template_files
 
     service_path = get_service_path(service_name, namespace="helm")
@@ -433,6 +432,8 @@ def materialize_values(
         release=release,
         namespace=namespace,
     ):
+        if not rendered_contents:
+            continue
         materialize_rel_path = _materialize_rel_path(helm_release, service_name)
         output_dir = output_dirs[materialize_rel_path] = (
             build_helm_materialized_directory(
@@ -461,7 +462,7 @@ def materialize_values(
             if (
                 path.is_dir()
                 and not path.name.startswith(".")
-                and path.name not in expected_files
+                and not expected_files.get(path.name)
             ):
                 rv |= _remove_stale_values_files(path, set())
                 if not any(path.iterdir()):

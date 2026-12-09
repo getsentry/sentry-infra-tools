@@ -372,7 +372,6 @@ def test_materialize_values_removes_stale_dirs_only_when_empty(
 
 @pytest.fixture
 def pop_service(initialized_config_structure: str) -> Path:
-    """my_helm_service with a `pop` release in both the us and de namespaces."""
     init_cluster_context("customer1", "cluster1")
     service_path = (
         Path(initialized_config_structure) / "k8s/helm_services/my_helm_service"
@@ -439,3 +438,22 @@ def test_same_name_releases_render_identical_shared_templates(
     }
 
     assert rendered["us"]["00.default.yaml"] == rendered["de"]["00.default.yaml"]
+
+
+def test_materialize_values_skips_releases_that_render_nothing(
+    materialize: Materialize,
+) -> None:
+    service_dir, run = materialize
+    releases = [
+        rel("production", {"values.yaml": "prod: 1\n"}),
+        rel("canary", {}),
+    ]
+
+    assert run(releases, release="canary") is False
+    assert not (service_dir / "canary").exists()
+
+    (service_dir / "canary").mkdir(parents=True)
+    (service_dir / "canary" / "values.yaml").write_text("stale: true\n")
+
+    assert run(releases) is True
+    assert sorted(p.name for p in service_dir.iterdir()) == ["production"]

@@ -631,24 +631,6 @@ def build_materialized_path(
     )
 
 
-def build_helm_materialized_path(
-    region_name: str,
-    cluster_name: str,
-    service_name: str,
-    release: str | None = None,
-    target: str = "values.yaml",
-) -> Path:
-    """
-    Returns the file name where to store a materialized service
-    """
-    return (
-        build_helm_materialized_directory(
-            region_name, cluster_name, service_name, release=release
-        )
-        / target
-    )
-
-
 def offline_image_default(default: str) -> str:
     if not os.getenv("SENTRY_KUBE_IMAGE_PLACEHOLDER"):
         return default
