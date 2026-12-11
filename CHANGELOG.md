@@ -1,3 +1,10 @@
+## 1.44.0
+
+### New Features ✨
+
+- (argocd-sync) Require a reason to turn autosync off by @tnt-sentry with @sentry-junior in [#299](https://github.com/getsentry/sentry-infra-tools/pull/299)
+- (render) Respect legacy_materialization for Helm values by @tnt-sentry with @sentry-junior in [#305](https://github.com/getsentry/sentry-infra-tools/pull/305)
+
 ## 1.43.1
 
 ### Bug Fixes 🐛
