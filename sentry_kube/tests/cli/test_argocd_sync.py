@@ -77,10 +77,9 @@ def test_sync_patch(automated, autosync, self_heal, expected):
     }
 
 
-def test_autosync_info_off_keeps_on_entries_and_others():
+def test_autosync_info_off_clears_on_entries():
     assert autosync_info([OTHER, *ON, *OFF], "me@sentry.io", NOW, "INC-2") == [
         OTHER,
-        *ON,
         entry("autosync_off_reason", "INC-2"),
         entry("autosync_off_actor", "me@sentry.io"),
         entry("autosync_off_time", NOW),
