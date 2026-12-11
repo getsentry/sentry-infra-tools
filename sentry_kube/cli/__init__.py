@@ -54,6 +54,7 @@ def _configure_colors(ctx):
 
 
 @click.group()
+@click.version_option(package_name="sentry-infra-tools")
 @click.option(
     "-c",
     "--cluster",
