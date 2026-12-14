@@ -14,17 +14,13 @@ jobs:
       - uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3.7.0
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        with:
-          python-version-file: .python-version
-
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
-          cache-dependency-glob: requirements*.txt
+          cache-dependency-glob: uv.lock
 
       - name: Make environment
-        run: uv pip install --system -r requirements-dev.txt -r requirements.txt
+        run: uv sync --frozen
 
       - name: Run strict mypy
-        run: make cli-typecheck
+        run: uv run --frozen make cli-typecheck

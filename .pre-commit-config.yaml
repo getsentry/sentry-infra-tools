@@ -40,5 +40,5 @@ repos:
     rev: v0.11.0.1
     hooks:
       - id: shellcheck
-        files: ^scripts/cloudbuild-docker-build\.sh$
+        files: ^scripts/.*\.sh$
         args: [--shell=sh, --enable=check-extra-masked-returns]
