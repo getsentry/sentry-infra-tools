@@ -1,7 +1,9 @@
 ### Build arguments:
 # SENTRY_KUBE_VERSION -- sentry-infra-tools package version to install
 # SENTRY_KUBE_KUBECTL_VERSION -- kubectl version that sentry-kube will download
-FROM python:3.12
+# PYTHON_VERSION -- Python version, from .python-version
+ARG PYTHON_VERSION
+FROM python:${PYTHON_VERSION}
 
 RUN apt-get update && \
   apt-get install -y git curl wget jq --no-install-recommends && \
