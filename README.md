@@ -16,7 +16,7 @@
 
 ## Installation
 
-Run `./install.sh` to install sentry-kube.
+Run `devenv sync` to set up `.venv` and the tools in `Brewfile`. Without devenv, `uv sync` sets up `.venv`.
 
 ## Releasing a new version
 

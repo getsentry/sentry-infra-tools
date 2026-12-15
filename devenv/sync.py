@@ -1,33 +1,21 @@
 from __future__ import annotations
 
-import shutil
-
-from devenv.constants import SYSTEM_MACHINE
-from devenv.lib import config, gcloud, proc, uv, venv
+from devenv.constants import DARWIN, homebrew_bin
+from devenv.lib import brew, fs, gcloud, proc, uv
 
 
 def main(context: dict[str, str]) -> int:
-    repo = context["repo"]
     reporoot = context["reporoot"]
 
-    cfg = config.get_repo(reporoot)
-    gcloud.install(
-        cfg["gcloud"]["version"],
-        cfg["gcloud"][SYSTEM_MACHINE],
-        cfg["gcloud"][f"{SYSTEM_MACHINE}_sha256"],
-        reporoot,
-    )
+    # gcloud comes from brew now; remove the copy devenv used to install.
+    gcloud.uninstall(fs.ensure_binroot(reporoot))
 
-    # .python-version is the single source of the Python version; uv downloads it.
-    with open(f"{reporoot}/.python-version") as f:
-        python_version = f.read().strip()
-    venv_dir = f"{reporoot}/.venv"
-    if venv.check(venv_dir, python_version) != venv.VenvStatus.OK:
-        print(f"creating {repo} venv at {venv_dir} with python {python_version}...")
-        shutil.rmtree(venv_dir, ignore_errors=True)
-        proc.run((uv.find(), "venv", "--python", python_version, venv_dir), exit=True)
+    if DARWIN:
+        brew.install()
+        proc.run((f"{homebrew_bin}/brew", "bundle"), cwd=reporoot)
 
-    print(f"syncing {repo} with requirements-dev.txt...")
-    venv.sync(reporoot, venv_dir, f"{reporoot}/requirements-dev.txt", (reporoot,))
+    # uv creates .venv on the Python in .python-version.
+    print("syncing .venv ...")
+    proc.run((uv.find(), "sync", "--frozen", "--quiet", "--active"), cwd=reporoot)
 
     return 0
