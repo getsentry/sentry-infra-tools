@@ -62,17 +62,15 @@ def autosync_info(
     """
     Record who turned autosync off or on, and when, in spec.info.
 
-    A reason means autosync is being turned off; None means on. Turning it on
-    clears the off entries. The on entries stay through an off, so an
-    Application that was turned on here and later turned off without a reason
-    stands out. Other entries are kept.
+    A reason means autosync is being turned off; None means on. Each change
+    replaces every autosync entry, so info shows only the current state. Other
+    entries are kept.
     """
     if off_reason is None:
         fields = {ON_ACTOR: actor, ON_TIME: time}
-        drop = {OFF_REASON, OFF_ACTOR, OFF_TIME, *fields}
     else:
         fields = {OFF_REASON: off_reason, OFF_ACTOR: actor, OFF_TIME: time}
-        drop = set(fields)
+    drop = {OFF_REASON, OFF_ACTOR, OFF_TIME, ON_ACTOR, ON_TIME}
     kept = [entry for entry in info if entry["name"] not in drop]
     return kept + [{"name": name, "value": value} for name, value in fields.items()]
 
