@@ -1,3 +1,13 @@
+## 1.45.0
+
+### New Features ✨
+
+- (sentry-kube) Add --version flag by @tnt-sentry with @sentry-junior in [#306](https://github.com/getsentry/sentry-infra-tools/pull/306)
+
+### Bug Fixes 🐛
+
+- (argocd-sync) Clear autosync_on entries when turning autosync off by @tnt-sentry with @sentry-junior in [#307](https://github.com/getsentry/sentry-infra-tools/pull/307)
+
 ## 1.44.0
 
 ### New Features ✨
