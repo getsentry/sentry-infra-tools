@@ -11,7 +11,7 @@ import click
 from libsentrykube.config import Config
 from libsentrykube.context import init_cluster_context
 from libsentrykube.kube import DEFAULT_FLAGS, materialize
-from libsentrykube.reversemap import build_index, extract_clusters
+from libsentrykube.reversemap import ResourceReference, build_index, extract_clusters
 from libsentrykube.service import get_service_flags, get_service_names
 from libsentrykube.utils import workspace_root
 
@@ -19,31 +19,43 @@ logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 
 
-def _materialized_directory(customer_name: str, cluster_name: str, service: str):
+def _materialized_directory(
+    customer_name: str, cluster_name: str, service: str, namespace: str | None = None
+) -> Path:
     config = Config().silo_regions[customer_name].k8s_config
     return (
         workspace_root()
         / config.root
-        / config.materialized_manifests
+        / (
+            config.materialized_helm_values
+            if namespace == "helm"
+            else config.materialized_manifests
+        )
         / cluster_name
         / service
     )
 
 
-def _services_to_materialize(resource) -> tuple[list[str], bool]:
+def _services_to_materialize(
+    resource: ResourceReference, namespace: str | None = None
+) -> tuple[list[str], bool]:
     if resource.service_name is not None:
         services = [resource.service_name]
     else:
-        services = get_service_names()
+        services = get_service_names(namespace=namespace)
 
     to_render = []
     removed = False
     for s in services:
-        flags = DEFAULT_FLAGS | get_service_flags(s, region_name=resource.customer_name)
+        flags = DEFAULT_FLAGS | get_service_flags(
+            s, namespace=namespace, region_name=resource.customer_name
+        )
         if flags["legacy_materialization"]:
             to_render.append(s)
             continue
-        path = _materialized_directory(resource.customer_name, resource.cluster_name, s)
+        path = _materialized_directory(
+            resource.customer_name, resource.cluster_name, s, namespace
+        )
         if path.exists():
             removed |= any(path.iterdir())
             shutil.rmtree(path)

@@ -36,3 +36,9 @@ repos:
       # Run the formatter.
       - id: ruff-format
         exclude: ^.*\/(k8s_.*_ops\.py|regionsilo_.*\.py)
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+        files: ^scripts/.*\.sh$
+        args: [--shell=sh, --enable=check-extra-masked-returns]

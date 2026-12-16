@@ -116,6 +116,6 @@ If the file is absent or a flag is omitted, the default value is used.
 From root of repo:
 
 ```
-make venv-init
+devenv sync
 make tools-test
 ```

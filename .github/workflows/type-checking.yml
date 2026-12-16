@@ -2,24 +2,25 @@ name: type-checking
 on:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   typing:
     name: "mypy typing"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3.7.0
         with:
-          python-version: 3.11
-
-      - uses: astral-sh/setup-uv@v6
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
-          cache-dependency-glob: requirements*.txt
+          cache-dependency-glob: uv.lock
 
       - name: Make environment
-        run: uv pip install --system -r requirements-dev.txt -r requirements.txt
+        run: uv sync --frozen
 
       - name: Run strict mypy
-        run: make cli-typecheck
+        run: uv run --frozen make cli-typecheck

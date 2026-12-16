@@ -3,7 +3,7 @@ import logging
 import os
 import subprocess
 from pathlib import Path
-from typing import Any, List, Mapping
+from typing import Any, List, Mapping, Optional
 
 import click
 import google.auth
@@ -84,12 +84,10 @@ def lookup_zone(host, project, region):
         die()
 
 
-def build_api(service: str, version: str) -> Any:
+def default_credentials() -> Any:
     """
-    A Google API client using application default credentials, without the
-    log noise of the defaults: google.auth warns that no default project is
-    set (every call here passes the project explicitly), and the discovery
-    file cache logs that it needs oauth2client.
+    Application default credentials, without google.auth's warning that no
+    default project is set (every call here passes the project explicitly).
     """
     auth_logger = logging.getLogger("google.auth._default")
     previous_level = auth_logger.level
@@ -98,8 +96,16 @@ def build_api(service: str, version: str) -> Any:
         credentials, _ = google.auth.default()
     finally:
         auth_logger.setLevel(previous_level)
+    return credentials
+
+
+def build_api(service: str, version: str) -> Any:
+    """
+    A Google API client using application default credentials. The discovery
+    file cache is off because it logs that it needs oauth2client.
+    """
     return googleapiclient.discovery.build(
-        service, version, credentials=credentials, cache_discovery=False
+        service, version, credentials=default_credentials(), cache_discovery=False
     )
 
 
@@ -154,3 +160,26 @@ def list_gke_operations(project: str, location: str) -> List[Mapping[str, Any]]:
         .execute()
     )
     return response.get("operations", [])
+
+
+def get_reservation_usage(
+    project: str, zone: str, reservation: str
+) -> Optional[tuple[int, int]]:
+    """
+    (instances reserved, instances in use) of a Compute Engine reservation.
+    `reservation` is a name, or the path of one shared from another project.
+    None when it is not a reservation for specific instances.
+    """
+    parts = reservation.split("/")
+    if "projects" in parts:
+        project = parts[parts.index("projects") + 1]
+    response = (
+        build_api("compute", "v1")
+        .reservations()
+        .get(project=project, zone=zone, reservation=parts[-1])
+        .execute()
+    )
+    specific = response.get("specificReservation")
+    if not specific:
+        return None
+    return int(specific.get("count", 0)), int(specific.get("inUseCount", 0))

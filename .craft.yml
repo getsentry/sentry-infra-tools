@@ -4,7 +4,7 @@ github:
   repo: sentry-infra-tools
 changelog:
   policy: auto
-preReleaseCommand: bash scripts/bump-version.sh
+preReleaseCommand: sh scripts/bump-version.sh
 versioning:
   policy: manual
 targets:

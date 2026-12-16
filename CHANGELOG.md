@@ -1,3 +1,62 @@
+## 1.45.0
+
+### New Features ✨
+
+- (sentry-kube) Add --version flag by @tnt-sentry with @sentry-junior in [#306](https://github.com/getsentry/sentry-infra-tools/pull/306)
+
+### Bug Fixes 🐛
+
+- (argocd-sync) Clear autosync_on entries when turning autosync off by @tnt-sentry with @sentry-junior in [#307](https://github.com/getsentry/sentry-infra-tools/pull/307)
+
+## 1.44.0
+
+### New Features ✨
+
+- (argocd-sync) Require a reason to turn autosync off by @tnt-sentry with @sentry-junior in [#299](https://github.com/getsentry/sentry-infra-tools/pull/299)
+- (render) Respect legacy_materialization for Helm values by @tnt-sentry with @sentry-junior in [#305](https://github.com/getsentry/sentry-infra-tools/pull/305)
+
+## 1.43.1
+
+### Bug Fixes 🐛
+
+- (config_blob) Omit empty producer_physical_topic_override by @lvthanh03 in [#304](https://github.com/getsentry/sentry-infra-tools/pull/304)
+
+## 1.43.0
+
+### New Features ✨
+
+- (cluster) Various cluster upgrade improvements by @chazdnato in [#303](https://github.com/getsentry/sentry-infra-tools/pull/303)
+
+### Bug Fixes 🐛
+
+- (run-pod) Use the consolidated getsentry web deployment on single-tenant by @mwarkentin with @sentry-junior in [#302](https://github.com/getsentry/sentry-infra-tools/pull/302)
+
+## 1.42.6
+
+### New Features ✨
+
+- (config_blob) Apply client config overrides to topics by @lvthanh03 in [#300](https://github.com/getsentry/sentry-infra-tools/pull/300)
+
+## 1.42.5
+
+### New Features ✨
+
+#### Config Blob
+
+- Allow overriding client configs in physical topics by @bmckerry in [#298](https://github.com/getsentry/sentry-infra-tools/pull/298)
+- Pass cluster config through to the blob by @lvthanh03 in [#297](https://github.com/getsentry/sentry-infra-tools/pull/297)
+
+### Bug Fixes 🐛
+
+- (deps) Raise gitpython and black minimum versions by @oioki and @claude in [#286](https://github.com/getsentry/sentry-infra-tools/pull/286)
+
+### Internal Changes 🔧
+
+- (config_blob) Make --schema-dir required by @bmckerry in [#296](https://github.com/getsentry/sentry-infra-tools/pull/296)
+- (deps) Switch PyPI index to Socket Firewall by @oioki and @claude in [#279](https://github.com/getsentry/sentry-infra-tools/pull/279)
+- (lint) Replace black and isort with ruff by @mwarkentin with @sentry-junior in [#294](https://github.com/getsentry/sentry-infra-tools/pull/294)
+- Ignore ruff migration commit in git blame by @mwarkentin with @sentry-junior in [#295](https://github.com/getsentry/sentry-infra-tools/pull/295)
+
 ## 1.42.4
 
 ### New Features ✨

@@ -1,7 +1,9 @@
+import functools
 import json
 import os
 import re
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -9,20 +11,27 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import click
+import google.auth.transport.requests
 import kubernetes.client
+import kubernetes.config
 
 from libsentrykube.gcloud import (
+    default_credentials,
     get_all_gke_clusters,
     get_channel_versions,
     get_gke_cluster,
     get_release_channel,
+    get_reservation_usage,
     list_gke_operations,
 )
 from libsentrykube.gke_upgrade import (
     Clients,
     FileSurgeStore,
     Node,
+    SessionEnded,
     UpgradeRunner,
+    fixed_capacity_risks,
+    running_pool_ops,
     watch_report,
     with_retries,
 )
@@ -214,6 +223,26 @@ def _logger(path: Optional[Path] = None) -> Callable[[str], None]:
     return log
 
 
+UNSCHEDULABLE_TAINT = "node.kubernetes.io/unschedulable"
+SCALE_DOWN_TAINT = "ToBeDeletedByClusterAutoscaler"
+
+
+def _cordoned_at(node: Mapping[str, Any]) -> Optional[float]:
+    """
+    When the node was cordoned, from the taint Kubernetes adds for it. Not
+    for a node the autoscaler is removing: that is a scale-down, gone in
+    minutes, and would pass for a drain in the longest-cordoned figure.
+    """
+    taints = {t.get("key"): t for t in node.get("spec", {}).get("taints") or []}
+    added = taints.get(UNSCHEDULABLE_TAINT, {}).get("timeAdded")
+    if SCALE_DOWN_TAINT in taints or not added:
+        return None
+    try:
+        return datetime.fromisoformat(added.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
 def _kube_nodes(kube_client: kubernetes.client.ApiClient) -> List[Node]:
     response = kubernetes.client.CoreV1Api(kube_client).list_node(
         _preload_content=False
@@ -230,24 +259,118 @@ def _kube_nodes(kube_client: kubernetes.client.ApiClient) -> List[Node]:
                 .get("nodeInfo", {})
                 .get("kubeletVersion", ""),
                 unschedulable=bool(item.get("spec", {}).get("unschedulable")),
+                cordoned_at=_cordoned_at(item),
             )
         )
     return nodes
 
 
+REAUTH_COMMAND = ("gcloud", "auth", "login", "--update-adc")
+
+
+def _credentials_work() -> bool:
+    """
+    Whether both sets of credentials can get a new token right now:
+    application default credentials (the GKE API reads) and gcloud's own (its
+    commands and the kubectl token plugin). Both refreshes are forced, since
+    an access token that has not run out yet hides a session that has.
+    """
+    try:
+        default_credentials().refresh(google.auth.transport.requests.Request())
+    except Exception:
+        return False
+    refreshed = subprocess.run(
+        ["gcloud", "config", "config-helper", "--force-auth-refresh"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return refreshed.returncode == 0
+
+
+def _login() -> None:
+    subprocess.run(REAUTH_COMMAND, check=False)
+
+
+def reauth_prompt(
+    log: Callable[[str], None], reconnect: Callable[[], None]
+) -> Callable[[], bool]:
+    """
+    What a run does when its credentials are refused: hold, ask, log in, and
+    say whether they work again. Declining, or having no terminal to ask on,
+    gives up. --yes does not answer this.
+    """
+
+    def reauth() -> bool:
+        while True:
+            if not sys.stdin.isatty():
+                return False
+            click.echo("\a", nl=False, err=True)
+            if not click.confirm(
+                "GCP credentials expired; the run is on hold and operations "
+                "already started keep running. Re-authenticate now?",
+                default=None,
+            ):
+                return False
+            # Already logged in from another terminal? Then there is nothing to do.
+            if not _credentials_work():
+                _login()
+            if _credentials_work():
+                reconnect()
+                log("credentials accepted again, carrying on")
+                return True
+            log("credentials are still refused")
+
+    return reauth
+
+
+def clean_session_end(command: Callable[..., Any]) -> Callable[..., Any]:
+    """Report an ended session as a plain error, wherever in the command it hit."""
+
+    @functools.wraps(command)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return command(*args, **kwargs)
+        except SessionEnded as e:
+            raise click.ClickException(str(e))
+
+    return wrapper
+
+
 def make_clients(
     ctx: click.Context, ref: GkeClusterRef, log_path: Optional[Path] = None
 ) -> Clients:
-    kube_client = connect_kube(ctx)
+    kube = [connect_kube(ctx)]
+    log = _logger(log_path)
+
+    def reconnect() -> None:
+        # The client keeps the token it had; a new one asks the plugin again.
+        kube[0] = kubernetes.config.new_client_from_config(
+            config_file=os.environ["KUBECONFIG"], context=ctx.obj.context_name
+        )
+
     return with_retries(
         Clients(
             get_cluster=lambda: get_gke_cluster(ref.project, ref.location, ref.name),
             list_ops=lambda: list_gke_operations(ref.project, ref.location),
-            list_nodes=lambda: _kube_nodes(kube_client),
+            list_nodes=lambda: _kube_nodes(kube[0]),
             gcloud=_gcloud,
-            log=_logger(log_path),
+            log=log,
+            reauth=reauth_prompt(log, reconnect),
         )
     )
+
+
+def _reservation_usage(ref: GkeClusterRef) -> Callable[[str, str], Optional[Any]]:
+    def usage(reservation: str, zone: str) -> Optional[Any]:
+        try:
+            return get_reservation_usage(ref.project, zone, reservation)
+        except Exception:
+            # A warning we cannot work out is not a reason to stop an upgrade.
+            return None
+
+    return usage
 
 
 def _op_started(op: Mapping[str, Any]) -> float:
@@ -302,14 +425,23 @@ def versions(ctx: click.Context) -> None:
     is_flag=True,
     help="Upgrade each pool with max surge 0 / max unavailable 1 (in-place "
     "reimage, needs no spare VM, gets through zone stockouts) and restore "
-    "its surge settings afterwards.",
+    "its surge settings afterwards. The plan warns about pools where that "
+    "does not hold: GPUs, Spot VMs, a full reservation.",
+)
+@click.option(
+    "--max-unavailable",
+    type=click.IntRange(1, 20),
+    default=1,
+    show_default=True,
+    help="With --fixed-capacity, how many nodes of a pool are out at once.",
 )
 @click.option(
     "--max-attempts",
     type=click.IntRange(1, 20),
     default=3,
     show_default=True,
-    help="Retries per pool when its operation fails or leaves old nodes behind.",
+    help="Tries per pool when its operation fails or leaves old nodes behind. "
+    "A failed operation that upgraded a node first is not counted.",
 )
 @click.option(
     "--interval",
@@ -323,6 +455,7 @@ def versions(ctx: click.Context) -> None:
 )
 @click.option("--yes", "-y", is_flag=True, help="Skip the confirmation prompt.")
 @click.pass_context
+@clean_session_end
 def upgrade(
     ctx: click.Context,
     version: str,
@@ -330,6 +463,7 @@ def upgrade(
     pools_only: bool,
     control_plane_only: bool,
     fixed_capacity: bool,
+    max_unavailable: int,
     max_attempts: int,
     interval: int,
     dry_run: bool,
@@ -339,21 +473,27 @@ def upgrade(
     Upgrade the control plane, then node pools one at a time, to VERSION.
 
     Each step is started with --async and polled until done, so gcloud's
-    one-hour wait and the terminal's auth session do not matter. A pool
-    counts as done only when every node's kubelet reports VERSION; the pool
-    version alone flips as soon as its operation starts. A failed operation
-    (stockout, autoscaler racing it) is retried on the same pool, which only
-    touches the nodes still behind. Pools with another upgrade running are
+    one-hour wait does not matter. A pool counts as done only when every
+    node's kubelet reports VERSION and the pool's own version does too; that
+    one flips when an operation starts and can read either way after a failed
+    one. A failed
+    operation (stockout, autoscaler racing it) is retried on the same pool,
+    which only touches the nodes still behind, and does not use up an attempt
+    if it upgraded a node first. Pools with another upgrade running are
     picked up after the rest, pools removed by the autoscaler mid-run are
     skipped. VERSION must be in the cluster's release channel and not older
     than the control plane; see `cluster versions`.
 
-    Transient API errors are retried. Every run is logged, node by node, to
+    Transient API errors are retried. When the GCP session ends the run holds
+    and asks whether to log in again (--yes does not answer that), then
+    carries on where it stopped. Every run is logged, node by node, to
     ~/.cache/sentry-kube/cluster-upgrade/ (or under $XDG_CACHE_HOME). A pool's
     surge settings are saved there before --fixed-capacity changes them, so a
     run that is interrupted mid-pool is put right by the next `cluster
     upgrade` on that cluster, with or without the flag.
     """
+    if max_unavailable != 1 and not fixed_capacity:
+        raise click.UsageError("--max-unavailable needs --fixed-capacity")
     if pools_only and control_plane_only:
         raise click.UsageError(
             "--pools-only and --control-plane-only exclude each other"
@@ -384,6 +524,7 @@ def upgrade(
         interval=interval,
         max_attempts=max_attempts,
         fixed_capacity=fixed_capacity,
+        max_unavailable=max_unavailable,
         dry_run=dry_run,
         surge_store=FileSurgeStore(cache_dir() / f"{_cluster_slug(ref)}.surge.json"),
     )
@@ -411,12 +552,30 @@ def upgrade(
             click.echo(f"  {line}")
         if fixed_capacity:
             click.echo(
-                "  node pools upgraded in place (max surge 0 / max unavailable 1)"
+                "  node pools upgraded in place "
+                f"(max surge 0 / max unavailable {max_unavailable})"
             )
-    for name in stale_surge:
-        click.echo(
-            f"  node pool {name}: restore the surge settings an interrupted run left"
-        )
+            by_name = {p["name"]: p for p in cluster_obj["nodePools"]}
+            usage = _reservation_usage(ref)
+            for name, _ in plan.node_pools:
+                for risk in fixed_capacity_risks(by_name[name], usage):
+                    click.echo(
+                        click.style(f"  warning: node pool {name}: {risk}", fg="yellow")
+                    )
+    if stale_surge:
+        planned = {name for name, _ in plan.node_pools}
+        busy = running_pool_ops(clients.list_ops(), ref.name)
+        for name in stale_surge:
+            if name in busy and name not in planned:
+                click.echo(
+                    f"  node pool {name}: surge settings a stopped run changed stay "
+                    "as they are, its upgrade is still running"
+                )
+            else:
+                click.echo(
+                    f"  node pool {name}: put back the surge settings a stopped "
+                    "run changed"
+                )
     if not yes and not dry_run:
         click.confirm("Proceed?", abort=True)
     if log_path is not None:
@@ -426,7 +585,11 @@ def upgrade(
         return
     clients.log(
         f"upgrade {ref.name} ({ref.location}, project {ref.project}) to {version}"
-        + (", fixed capacity" if fixed_capacity else "")
+        + (
+            f", fixed capacity (max unavailable {max_unavailable})"
+            if fixed_capacity
+            else ""
+        )
         + ": "
         + "; ".join(plan.describe())
     )
@@ -467,13 +630,16 @@ def upgrade(
 )
 @click.option("--once", is_flag=True, help="Print one report and exit.")
 @click.pass_context
+@clean_session_end
 def watch(
     ctx: click.Context, version: Optional[str], interval: int, once: bool
 ) -> None:
     """
     Follow a node pool rollout: running upgrade operations with elapsed time,
-    live new/old kubelet counts, cordoned nodes and PDB delay, plus pools that
-    report the target version but still run old nodes.
+    live new/old kubelet counts, cordoned nodes, how long the longest of them
+    has been cordoned, and PDB delay, plus pools that report the target version
+    but still run old nodes. PDB delay only moves when a node finishes; a node
+    cordoned for an hour is a drain that a PDB is blocking.
     """
     ref = gke_cluster_ref(ctx)
     clients = make_clients(ctx, ref)

@@ -1,12 +1,14 @@
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from click.testing import CliRunner
 from jinja2.exceptions import UndefinedError
 
+from libsentrykube.config import K8sConfig
 from libsentrykube.reversemap import ResourceReference
 from sentry_kube.render_services import (
+    _materialized_directory,
     _render_multithreaded,
     _services_to_materialize,
     render_services,
@@ -19,7 +21,7 @@ FLAGS = {"svc-argo": {"legacy_materialization": False}}
 def mock_service_flags():
     with patch(
         "sentry_kube.render_services.get_service_flags",
-        side_effect=lambda s, region_name=None: FLAGS.get(s, {}),
+        side_effect=lambda s, namespace=None, region_name=None: FLAGS.get(s, {}),
     ):
         yield
 
@@ -37,7 +39,9 @@ class TestServicesToMaterialize:
     def materialized_dir(self, tmp_path):
         with patch(
             "sentry_kube.render_services._materialized_directory",
-            side_effect=lambda customer, cluster, service: tmp_path / cluster / service,
+            side_effect=lambda customer, cluster, service, namespace=None: tmp_path
+            / cluster
+            / service,
         ):
             yield tmp_path
 
@@ -278,3 +282,25 @@ class TestRenderServicesCLI:
         result = runner.invoke(render_services, ["--multithreaded", "some-file"])
 
         assert result.exit_code == 0
+
+
+@pytest.mark.parametrize(
+    "namespace, expected",
+    [(None, "materialized_manifests"), ("helm", "materialized_helm_values")],
+)
+def test_materialized_directory(tmp_path, namespace, expected):
+    k8s_config = K8sConfig.from_conf(
+        {
+            "root": "k8s",
+            "cluster_def_root": "clusters",
+            "materialized_manifests": "materialized_manifests",
+        }
+    )
+    with (
+        patch("sentry_kube.render_services.Config") as config,
+        patch("sentry_kube.render_services.workspace_root", return_value=tmp_path),
+    ):
+        config.return_value.silo_regions = {"cust1": Mock(k8s_config=k8s_config)}
+        assert _materialized_directory("cust1", "default", "svc", namespace) == (
+            tmp_path / "k8s" / expected / "default" / "svc"
+        )

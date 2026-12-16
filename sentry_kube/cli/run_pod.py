@@ -75,7 +75,7 @@ _DEFAULT_STR = "__default__"
     "-d",
     "--deployment",
     default=_DEFAULT_STR,
-    help="Deployment, StatefulSet or DaemonSet to use for Pod template. Default `getsentry-worker-default-production`",
+    help="Deployment, StatefulSet or DaemonSet to use for Pod template. Default `getsentry-web-default-common-production` (`getsentry-control-web-default-common-production` in control)",
 )
 @click.option(
     "-c",
@@ -217,15 +217,10 @@ def run_pod(
             "getsentry-control",
             "getsentry-control-web-default-common-production",
         )
-    elif ctx.obj.service_class == "multi-tenant":
-        default_service, default_deployment = (
-            "getsentry",
-            "getsentry-web-default-common-production",
-        )
     else:
         default_service, default_deployment = (
             "getsentry",
-            "web",
+            "getsentry-web-default-common-production",
         )
 
     if service == _DEFAULT_STR:

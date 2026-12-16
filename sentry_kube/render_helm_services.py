@@ -8,7 +8,7 @@ import click
 from libsentrykube.context import init_cluster_context
 from libsentrykube.helm import materialize_values
 from libsentrykube.reversemap import build_helm_index, extract_clusters
-from libsentrykube.service import get_service_names
+from sentry_kube.render_services import _services_to_materialize
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
@@ -62,13 +62,10 @@ def render_helm_services(
         )
         init_cluster_context(resource.customer_name, resource.cluster_name)
 
-        if resource.service_name is not None:
-            logger.debug(f"Materializing service: {resource.service_name}")
-            services_to_materialize = [resource.service_name]
-        else:
-            logger.debug("Getting all service names")
-            services_to_materialize = get_service_names(namespace="helm")
-
+        services_to_materialize, removed = _services_to_materialize(
+            resource, namespace="helm"
+        )
+        changes_made |= removed
         logger.debug(f"Services to materialize: {services_to_materialize}")
 
         for s in services_to_materialize:

@@ -5,24 +5,24 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   tests:
     name: "Run tests"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3.7.0
         with:
-          python-version: 3.11
-
-      - uses: astral-sh/setup-uv@v6
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: true
-          cache-dependency-glob: requirements*.txt
+          cache-dependency-glob: uv.lock
 
       - name: Make environment
-        run: |
-          uv pip install --system -r requirements-dev.txt -r requirements.txt
+        run: uv sync --frozen
 
       - name: Install kube-linter
         # Needed for the kube-linter integration tests.
@@ -39,5 +39,4 @@ jobs:
           kube-linter version
 
       - name: Run sentry-kube tests
-        run: |
-          make tools-test
+        run: uv run --frozen make tools-test

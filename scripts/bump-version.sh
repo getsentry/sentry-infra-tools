@@ -1,16 +1,18 @@
-#!/bin/bash
-set -eux
+#!/bin/sh
+# Sets the package version in pyproject.toml and in the matching uv.lock entry.
+# Usage: scripts/bump-version.sh OLD_VERSION NEW_VERSION
+set -eu
 
-OLD_VERSION="${1}"
-NEW_VERSION="${2}"
+old_version=$1
+new_version=$2
 
-echo "Current version: $OLD_VERSION"
-echo "Bumping version: $NEW_VERSION"
+echo "Current version: ${old_version}"
+echo "Bumping version: ${new_version}"
 
-function replace() {
-    ! grep "$2" $3
-    perl -i -pe "s/$1/$2/g" $3
-    grep "$2" $3  # verify that replacement was successful
-}
+export NEW_VERSION="${new_version}"
+perl -0pi -e 's/^(\[project\]\nname = "sentry-infra-tools"\nversion = )"[^"]*"/$1"$ENV{NEW_VERSION}"/m' pyproject.toml
+perl -0pi -e 's/^(name = "sentry-infra-tools"\nversion = )"[^"]*"/$1"$ENV{NEW_VERSION}"/m' uv.lock
 
-replace "version=\"[0-9.]+\"" "version=\"$NEW_VERSION\"" ./setup.py
+# Fail when a pattern above stopped matching.
+grep -qxF "version = \"${new_version}\"" pyproject.toml
+grep -qxF "version = \"${new_version}\"" uv.lock
