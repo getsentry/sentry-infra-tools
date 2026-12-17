@@ -1,0 +1,7 @@
+rules:
+  dangerous-triggers:
+    ignore:
+      # pull_request_target lets Craft comment on fork PRs. The Craft reusable
+      # workflow downloads Craft from its releases and reads only git metadata and
+      # .craft.yml from the PR; it never runs PR code.
+      - changelog-preview.yml
