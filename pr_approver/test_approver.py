@@ -1,15 +1,17 @@
-import pytest
-from typing import Generator
+import os
 import tempfile
 from pathlib import Path
-import os
+from typing import Generator
+
+import pytest
 from yaml import safe_dump
+
+from pr_approver.approver import assess_pr
 from pr_approver.rules import (
+    ApprovalDecision,
     assess_service_registry_change,
     ignore_file,
-    ApprovalDecision,
 )
-from pr_approver.approver import assess_pr
 
 BASE_SERVICE = {
     "name": "Snuba",

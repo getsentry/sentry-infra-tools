@@ -1,10 +1,12 @@
-from libsentrykube.lint import kube_linter, get_kubelinter_config
-from typing import Generator
-from pathlib import Path
 import os
 import tempfile
-from yaml import safe_dump
+from pathlib import Path
+from typing import Generator
+
 import pytest
+from yaml import safe_dump
+
+from libsentrykube.lint import get_kubelinter_config, kube_linter
 from libsentrykube.utils import set_workspace_root_start
 
 MANIFEST = """

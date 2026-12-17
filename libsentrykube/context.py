@@ -1,9 +1,8 @@
-from libsentrykube.cluster import load_cluster_configuration, Cluster
-from libsentrykube.config import Config
-from libsentrykube.service import clear_service_paths
-from libsentrykube.service import set_service_paths
-from libsentrykube.config import K8sConfig
 from typing import Tuple
+
+from libsentrykube.cluster import Cluster, load_cluster_configuration
+from libsentrykube.config import Config, K8sConfig
+from libsentrykube.service import clear_service_paths, set_service_paths
 
 
 def init_cluster_context(

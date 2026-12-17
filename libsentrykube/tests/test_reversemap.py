@@ -1,13 +1,14 @@
 from pathlib import Path
-from typing import Optional
-from typing import Sequence
-from typing import Set
+from typing import Optional, Sequence, Set
 
 import pytest
-from libsentrykube.reversemap import build_index
-from libsentrykube.reversemap import merge_references
-from libsentrykube.reversemap import ResourceReference
-from libsentrykube.reversemap import TrieNode
+
+from libsentrykube.reversemap import (
+    ResourceReference,
+    TrieNode,
+    build_index,
+    merge_references,
+)
 
 TEST_CASES = [
     pytest.param([], Path("mypath", "mysubpath"), Path(), id="Empty trie"),

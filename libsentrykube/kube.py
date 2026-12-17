@@ -2,49 +2,51 @@ import base64
 import difflib
 import hashlib
 import json
-import yaml
-import operator
 import logging
+import operator
+import os
 import re
 from dataclasses import dataclass
-import os
+from functools import lru_cache, partial
+from pathlib import Path
 from pprint import pformat
 from typing import (
     Any,
+    Generator,
     List,
+    NamedTuple,
     Optional,
     Sequence,
+    Set,
     Tuple,
     cast,
-    Generator,
-    Set,
-    NamedTuple,
 )
 
 import click
-from functools import partial
-from jinja2 import Environment, FileSystemLoader, StrictUndefined
-from markupsafe import Markup
-from kubernetes.client.rest import ApiException
 import kubernetes.client
+import yaml
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from kubernetes.client.rest import ApiException
+from markupsafe import Markup
 from yaml import dump_all, safe_dump, safe_dump_all, safe_load, safe_load_all
 
 from libsentrykube.loader import load_macros
 from libsentrykube.service import (
     MergeConfig,
+    assert_customer_is_defined_at_most_once,
     build_materialized_directory,
+    get_common_regional_override,
+    get_hierarchical_value_overrides,
     get_service_data,
     get_service_flags,
     get_service_path,
     get_service_template_files,
-    get_service_values,
     get_service_value_overrides,
+    get_service_values,
     get_tools_managed_service_value_overrides,
-    get_hierarchical_value_overrides,
-    assert_customer_is_defined_at_most_once,
-    get_common_regional_override,
 )
 from libsentrykube.utils import (
+    deep_copy_without_refs,
     deep_merge_dict,
     kube_classes_for_data,
     kube_convert_kind_to_func,
@@ -53,7 +55,6 @@ from libsentrykube.utils import (
     workspace_root,
 )
 
-
 logging.basicConfig(level=os.getenv("SENTRY_KUBE_LOG_LEVEL", "INFO").upper())
 logger = logging.getLogger(__name__)
 
@@ -61,12 +62,13 @@ DEFAULT_FLAGS = {
     "jinja_whitespace_easymode": True,
     "server_side_apply": False,
     "force_conflicts": False,
+    "legacy_materialization": True,
 }
 
 
-def get_service_apply_flags(service_name: str) -> dict:
+def get_service_apply_flags(service_name: str, region_name: str | None = None) -> dict:
     """Return the effective server-side apply flags for a service."""
-    flags = DEFAULT_FLAGS | get_service_flags(service_name)
+    flags = DEFAULT_FLAGS | get_service_flags(service_name, region_name=region_name)
     return {
         "server_side_apply": flags["server_side_apply"],
         "force_conflicts": flags["force_conflicts"],
@@ -77,6 +79,7 @@ def resolve_ssa_flags(
     services: Sequence[str],
     cli_server_side: bool | None,
     cli_force_conflicts: bool | None,
+    region_name: str | None = None,
 ) -> tuple[bool, bool]:
     """
     Resolve effective server-side apply settings.
@@ -88,7 +91,7 @@ def resolve_ssa_flags(
     if cli_server_side is not None:
         return (cli_server_side, bool(cli_force_conflicts))
 
-    flags_per_service = {s: get_service_apply_flags(s) for s in services}
+    flags_per_service = {s: get_service_apply_flags(s, region_name) for s in services}
     ssa_values = {f["server_side_apply"] for f in flags_per_service.values()}
     fc_values = {f["force_conflicts"] for f in flags_per_service.values()}
 
@@ -184,6 +187,10 @@ def _consolidate_variables(
     external: bool = False,
 ) -> dict:
     """
+    Rendering one service calls this once per template, and the values macro
+    calls it again per use, so the result is cached per workspace and copied on
+    the way out: callers merge into what they get back.
+
     We have multiple levels of overrides for our value files.
     1. The values defined inside the service directory as values.yaml.
     2. overridden by creating a hierarchical structure. Adding an intermediate directory
@@ -217,7 +224,27 @@ def _consolidate_variables(
     TODO: write the minimum components of a yaml parser to remove step 3 and
           patch the regional override preserving comments.
     """
+    return deep_copy_without_refs(
+        _read_consolidated_variables(
+            workspace_root(), customer_name, service_name, cluster_name, external
+        )
+    )
 
+
+def clear_consolidated_variables_cache() -> None:
+    """Drop the cached merges. Anything that writes a values file has to call this."""
+    _read_consolidated_variables.cache_clear()
+
+
+@lru_cache(maxsize=None)
+def _read_consolidated_variables(
+    workspace: Path,
+    customer_name: str,
+    service_name: str,
+    cluster_name: str,
+    external: bool,
+) -> dict:
+    """Read and merge one service's values. Keyed on the workspace they come from."""
     if external:
         service_path = workspace_root() / service_name
     else:
@@ -308,6 +335,35 @@ def render_services(
         yield out if raw else pretty(out)
 
 
+@lru_cache(maxsize=None)
+def _jinja_env(service_path: str, easymode: bool) -> Environment:
+    extensions = ["jinja2.ext.do", "jinja2.ext.loopcontrols"]
+    extensions.extend(load_macros())
+    loader = FileSystemLoader(service_path)
+    env = Environment(
+        extensions=extensions,
+        keep_trailing_newline=True,
+        trim_blocks=easymode,
+        lstrip_blocks=easymode,
+        undefined=StrictUndefined,
+        loader=loader,
+    )
+
+    # Add custom jinja filters here
+    env.filters["b64encode"] = lambda x: base64.b64encode(x.encode("utf-8")).decode(
+        "utf-8"
+    )
+    env.filters["md5"] = lambda x: hashlib.md5(x.encode()).hexdigest()
+    env.filters["yaml"] = safe_dump
+    # debugging filter which prints a var to console
+    env.filters["echo"] = lambda x: click.echo(pformat(x, indent=4))
+    # helper to safely get nested path or default
+    env.filters["get_path"] = _get_path
+
+    env.globals["include_raw"] = partial(_include_raw, loader=loader, env=env)
+    return env
+
+
 def render_templates(
     customer_name,
     service_name,
@@ -316,7 +372,7 @@ def render_templates(
     filters: Optional[List[str]] = None,
 ) -> str:
     service_path = get_service_path(service_name)
-    service_flags = get_service_flags(service_name)
+    service_flags = get_service_flags(service_name, region_name=customer_name)
     flags = DEFAULT_FLAGS | service_flags
     template_files = sorted(list(get_service_template_files(service_name)))
 
@@ -335,30 +391,7 @@ def render_templates(
         cluster_name,
     )
 
-    extensions = ["jinja2.ext.do", "jinja2.ext.loopcontrols"]
-    extensions.extend(load_macros())
-    loader = FileSystemLoader(str(service_path))
-    env = Environment(
-        extensions=extensions,
-        keep_trailing_newline=True,
-        trim_blocks=flags["jinja_whitespace_easymode"],
-        lstrip_blocks=flags["jinja_whitespace_easymode"],
-        undefined=StrictUndefined,
-        loader=loader,
-    )
-
-    # Add custom jinja filters here
-    env.filters["b64encode"] = lambda x: base64.b64encode(x.encode("utf-8")).decode(
-        "utf-8"
-    )
-    env.filters["md5"] = lambda x: hashlib.md5(x.encode()).hexdigest()
-    env.filters["yaml"] = safe_dump
-    # debugging filter which prints a var to console
-    env.filters["echo"] = lambda x: click.echo(pformat(x, indent=4))
-    # helper to safely get nested path or default
-    env.filters["get_path"] = _get_path
-
-    env.globals["include_raw"] = partial(_include_raw, loader=loader, env=env)
+    env = _jinja_env(str(service_path), flags["jinja_whitespace_easymode"])
 
     rendered_templates = []
     for template in template_files:

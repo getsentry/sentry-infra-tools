@@ -7,11 +7,10 @@ from functools import cache
 from typing import Any, Dict, List, Optional
 
 import click
-import jinja2
 import yaml
 from jinja2.ext import Extension
 from jinja2.utils import pass_context
-from kubernetes.client import AppsV1Api
+from kubernetes.client import AppsV1Api, BatchV1Api
 from kubernetes.client.rest import ApiException
 
 from libsentrykube.customer import get_machine_type_list
@@ -19,9 +18,10 @@ from libsentrykube.kube import (
     render_service_values,
 )
 from libsentrykube.service import (
-    get_deployment_image,
     KUBE_API_TIMEOUT_DEFAULT,
     KUBE_API_TIMEOUT_ENV_NAME,
+    get_deployment_image,
+    offline_image_default,
 )
 from libsentrykube.utils import (
     deep_merge_dict,
@@ -31,88 +31,6 @@ from libsentrykube.utils import (
     md5_fileobj,
     workspace_root,
 )
-
-ENVOY_ENTRYPOINT = """
-cat << EOF > /etc/envoy/envoy.yaml
-
-{% if custom_config -%}
-{{ custom_config }}
-{% else %}
-static_resources:
-  clusters:
-  - name: xds_cluster
-    type: LOGICAL_DNS
-    dns_lookup_family: V4_ONLY
-    connect_timeout: 5s
-    load_assignment:
-      cluster_name: xds_cluster
-      endpoints:
-      - lb_endpoints:
-        - endpoint:
-            address:
-              socket_address:
-                address: {{ xds_address }}
-                port_value: 80
-
-dynamic_resources:
-  lds_config:
-    api_config_source:
-      api_type: REST
-      cluster_names: [xds_cluster]
-      refresh_delay: {{ lds_refresh_delay }}s
-      request_timeout: 10s
-
-  cds_config:
-    api_config_source:
-      api_type: REST
-      cluster_names: [xds_cluster]
-      refresh_delay: {{ cds_refresh_delay }}s
-      request_timeout: 10s
-{% if admin %}
-admin:
-  access_log_path: "/dev/null"
-  address:
-    socket_address:
-      address: {{ admin.address }}
-      port_value: {{ admin.port }}
-{% endif -%}
-{% if datadog %}
-stats_sinks:
-  - name: envoy.dog_statsd
-    typed_config:
-      "@type": type.googleapis.com/envoy.config.metrics.v2.DogStatsdSink
-      prefix: envoy
-      address:
-        socket_address:
-          address: {{ datadog.address }}
-          port_value: {{ datadog.port }}
-{% endif -%}
-{% endif -%}
-EOF
-
-exec envoy -c /etc/envoy/envoy.yaml \
-     --concurrency {{ concurrency }} \
-    {% if draining -%}
-     --drain-strategy {{ draining.strategy }} \
-     --drain-time-s {{ draining.time }} \
-    {% endif -%}
-     --service-node $(hostname) \
-     --service-cluster {{ cluster }}
-"""  # noqa: E501
-
-XDS_DEFAULT_ADDRESS = "xds.sentry-system.svc.cluster.local."
-
-XDS_BASE_ARGS = f"""
--upstream-proxy {XDS_DEFAULT_ADDRESS} -bootstrap-data /data/ -service-node $(hostname) -service-cluster {{cluster}}
-""".strip()  # noqa: E501
-
-XDS_SIDECAR_ENTRYPOINT = f"""
-xds -listen 127.0.0.1:49150 -mode proxy -concurrency {{concurrency}} {XDS_BASE_ARGS}
-"""  # noqa: E501
-
-XDS_BOOTSTRAP_ENTRYPOINT = f"""
-xds -mode bootstrap {XDS_BASE_ARGS}
-"""  # noqa: E501
 
 
 class SimpleExtension(Extension):
@@ -157,7 +75,7 @@ class StatefulSetImage(SimpleExtension):
 
     def run(self, stateful_set_name: str, container: str, default: str):
         if os.getenv("KUBERNETES_OFFLINE"):
-            return default
+            return offline_image_default(default)
 
         if "DEPLOYMENT_IMAGE" in os.environ:
             return os.getenv("DEPLOYMENT_IMAGE")
@@ -177,6 +95,42 @@ class StatefulSetImage(SimpleExtension):
                 return default
             raise
         for c in stateful_set.spec.template.spec.containers:
+            if c.name == container:
+                return c.image
+        return default
+
+
+class CronJobImage(SimpleExtension):
+    """
+    Query production Kubernetes cluster for CronJob image. If a CronJob
+    and container name combo exists, use this value found. If not, fall
+    back to default value. This should be paired with any CronJob that is
+    pushed out through by GoCD to make sure the image tag is correct. To be
+    used as the value to spec.jobTemplate.spec.template.spec.containers[*].image.
+    """
+
+    def run(self, cron_job_name: str, container: str, default: str):
+        if os.getenv("KUBERNETES_OFFLINE"):
+            return offline_image_default(default)
+
+        if "DEPLOYMENT_IMAGE" in os.environ:
+            return os.getenv("DEPLOYMENT_IMAGE")
+
+        namespace, name = kube_extract_namespace(cron_job_name)
+        client = kube_get_client()
+        try:
+            cron_job = BatchV1Api(client).read_namespaced_cron_job(
+                name,
+                namespace,
+                _request_timeout=os.getenv(
+                    KUBE_API_TIMEOUT_ENV_NAME, KUBE_API_TIMEOUT_DEFAULT
+                ),
+            )
+        except ApiException as e:
+            if e.status == 404:
+                return default
+            raise
+        for c in cron_job.spec.job_template.spec.template.spec.containers:
             if c.name == container:
                 return c.image
         return default
@@ -437,233 +391,6 @@ class ValuesOf(SimpleExtension):
         )
 
 
-class EnvoySidecar(SimpleExtension):
-    """
-    Creates a sidecar container using Envoy which is required
-    for any outbound communincation between your Pod and another Pod.
-    This requires an Envoy cluster name which is used to fetch the
-    required data from the xDS service to construct listeners and clusters.
-    An optional preStopWait argument is to control how long the Envoy
-    container waits to shut down before exiting. This is needed to coordinate
-    with other containers in the Pod for a graceful shutdown. Envoy should
-    ideally shut down after everything else. To be used as a container within
-    pod.spec.containers. See xDS for more information.
-    """
-
-    def run(
-        self,
-        cluster: str,
-        concurrency: int = 1,
-        preStopWait: int = 1,
-        xds_address: str = XDS_DEFAULT_ADDRESS,
-        admin: Optional[dict] = None,
-        datadog: Optional[dict] = None,
-        draining: Optional[dict] = None,
-        resources: Optional[dict] = None,
-        version: str = "1.16.0",
-        custom_config: Optional[dict] = None,
-        custom_pre_stop_command: Optional[str] = None,
-        livenessProbe: Optional[dict] = None,
-        readinessProbe: Optional[dict] = None,
-        cds_refresh_delay: int = 3600,
-        lds_refresh_delay: int = 3600,
-    ):
-        if draining:
-            draining = {
-                "strategy": "immediate",
-                "time": 300,
-                "drain_listeners": False,
-                **draining,
-            }
-        else:
-            draining = {}
-
-        pre_stop_command = f"/bin/sleep {preStopWait}"
-        if draining.get("drain_listeners"):
-            if admin:
-                pre_stop_command = (
-                    "wget -q -O- --post-data '' "
-                    f"http://127.0.0.1:{admin['port']}/drain_listeners?graceful ; "
-                    f"{pre_stop_command}"
-                )
-            else:
-                raise ValueError(
-                    "'admin' configuration is required for draining to work"
-                )
-
-        if custom_pre_stop_command:
-            pre_stop_command = custom_pre_stop_command
-
-        custom_config_str = yaml.dump(custom_config) if custom_config else None
-        res = {
-            "image": f"envoyproxy/envoy-alpine:v{version}",
-            "name": "envoy",
-            "args": [
-                "/bin/sh",
-                "-ec",
-                jinja2.Template(ENVOY_ENTRYPOINT)
-                .render(
-                    concurrency=concurrency,
-                    cluster=cluster,
-                    xds_address=xds_address,
-                    admin=admin,
-                    datadog=datadog,
-                    draining=draining,
-                    custom_config=custom_config_str,
-                    cds_refresh_delay=cds_refresh_delay,
-                    lds_refresh_delay=lds_refresh_delay,
-                )
-                .strip(),
-            ],
-            # Starting from version 1.15.0, the default user inside the Envoy container
-            # is "envoy", not "root". However, without "root" the entrypoint script can
-            # only write to "/tmp", plus there might be issues with binding to unix
-            # sockets. Setting ENVOY_UID to 0 reverts that change in behavior.
-            "env": [{"name": "ENVOY_UID", "value": "0"}],
-            "lifecycle": {
-                "preStop": {"exec": {"command": ["/bin/sh", "-c", pre_stop_command]}}
-            },
-            "resources": {
-                "requests": {"cpu": "15m", "memory": "20Mi"},
-                "limits": {"memory": "50Mi"},
-            },
-        }
-
-        if resources:
-            res["resources"] = resources
-
-        if livenessProbe:
-            res["livenessProbe"] = livenessProbe
-
-        if readinessProbe:
-            res["readinessProbe"] = readinessProbe
-
-        return json.dumps(res)
-
-
-class EnvoyNativeSidecar(SimpleExtension):
-    """
-    Creates a native sidecar container using Envoy, defined as an init container
-    with restartPolicy: Always (Kubernetes native sidecar pattern).
-
-    Unlike EnvoySidecar which is placed in pod.spec.containers, this container
-    should be placed in pod.spec.initContainers. Kubernetes will start it before
-    main containers and keep it running for the lifetime of the Pod. On
-    termination, Kubernetes stops sidecar containers after all main containers
-    have exited, removing the need for sleep-based shutdown coordination.
-
-    When admin is configured, a startupProbe is added by default so that
-    Kubernetes waits for Envoy to be ready before starting main containers.
-
-    See https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/
-    """
-
-    def run(
-        self,
-        cluster: str,
-        concurrency: int = 1,
-        preStopWait: int = 0,
-        xds_address: str = XDS_DEFAULT_ADDRESS,
-        admin: Optional[dict] = None,
-        datadog: Optional[dict] = None,
-        draining: Optional[dict] = None,
-        resources: Optional[dict] = None,
-        version: str = "1.16.0",
-        custom_config: Optional[dict] = None,
-        custom_pre_stop_command: Optional[str] = None,
-        livenessProbe: Optional[dict] = None,
-        readinessProbe: Optional[dict] = None,
-        startupProbe: Optional[dict] = None,
-        cds_refresh_delay: int = 3600,
-        lds_refresh_delay: int = 3600,
-    ):
-        if draining:
-            draining = {
-                "strategy": "immediate",
-                "time": 300,
-                "drain_listeners": False,
-                **draining,
-            }
-        else:
-            draining = {}
-
-        pre_stop_parts = []
-        if draining.get("drain_listeners"):
-            if admin:
-                pre_stop_parts.append(
-                    "wget -q -O- --post-data '' "
-                    f"http://127.0.0.1:{admin['port']}/drain_listeners?graceful"
-                )
-            else:
-                raise ValueError(
-                    "'admin' configuration is required for draining to work"
-                )
-        if preStopWait > 0:
-            pre_stop_parts.append(f"/bin/sleep {preStopWait}")
-
-        pre_stop_command = " ; ".join(pre_stop_parts) if pre_stop_parts else None
-        if custom_pre_stop_command:
-            pre_stop_command = custom_pre_stop_command
-
-        custom_config_str = yaml.dump(custom_config) if custom_config else None
-        res = {
-            "image": f"envoyproxy/envoy-alpine:v{version}",
-            "name": "envoy",
-            "restartPolicy": "Always",
-            "args": [
-                "/bin/sh",
-                "-ec",
-                jinja2.Template(ENVOY_ENTRYPOINT)
-                .render(
-                    concurrency=concurrency,
-                    cluster=cluster,
-                    xds_address=xds_address,
-                    admin=admin,
-                    datadog=datadog,
-                    draining=draining,
-                    custom_config=custom_config_str,
-                    cds_refresh_delay=cds_refresh_delay,
-                    lds_refresh_delay=lds_refresh_delay,
-                )
-                .strip(),
-            ],
-            "env": [{"name": "ENVOY_UID", "value": "0"}],
-            "resources": {
-                "requests": {"cpu": "15m", "memory": "20Mi"},
-                "limits": {"memory": "50Mi"},
-            },
-        }
-
-        if pre_stop_command:
-            res["lifecycle"] = {
-                "preStop": {"exec": {"command": ["/bin/sh", "-c", pre_stop_command]}}
-            }
-
-        if resources:
-            res["resources"] = resources
-
-        if livenessProbe:
-            res["livenessProbe"] = livenessProbe
-
-        if readinessProbe:
-            res["readinessProbe"] = readinessProbe
-
-        if startupProbe:
-            res["startupProbe"] = startupProbe
-        elif admin:
-            res["startupProbe"] = {
-                "httpGet": {
-                    "path": "/ready",
-                    "port": admin["port"],
-                },
-                "initialDelaySeconds": 1,
-                "periodSeconds": 2,
-                "failureThreshold": 30,
-            }
-
-        return json.dumps(res)
-
-
 class GeoIPVolume(SimpleExtension):
     """
     Provide the GeoIP volume to the Pod for containers to use. Not required,
@@ -750,37 +477,6 @@ class ServiceAccount(SimpleExtension):
         )
 
 
-class XDSProxySidecar(SimpleExtension):
-    def run(self, cluster: str, preStopWait: int = 1, concurrency: int = 1):
-        return json.dumps(
-            {
-                "image": "us.gcr.io/sentryio/xds:20200921",
-                "name": "xds-proxy",
-                "command": [
-                    "/bin/sh",
-                    "-ec",
-                    XDS_SIDECAR_ENTRYPOINT.format(
-                        cluster=cluster, concurrency=concurrency
-                    ).strip(),
-                ],
-                "lifecycle": {
-                    "preStop": {
-                        "exec": {
-                            "command": ["/bin/sh", "-c", f"/bin/sleep {preStopWait}"]
-                        }
-                    }
-                },
-                "resources": {
-                    "requests": {"cpu": "15m", "memory": "20Mi"},
-                    "limits": {"cpu": "1000m", "memory": "50Mi"},
-                },
-                "volumeMounts": [
-                    {"name": "envoy-bootstrap-data", "mountPath": "/data"}
-                ],
-            }
-        )
-
-
 class DeepMerge(SimpleExtension):
     """
     Merges one dictionary into another.
@@ -816,52 +512,6 @@ class SysctlInitContainer(SimpleExtension):
                 "resources": {
                     "requests": {"cpu": "50m", "memory": "64Mi"},
                     "limits": {"memory": "64Mi"},
-                },
-            }
-        )
-
-
-class XDSProxyInitContainer(SimpleExtension):
-    def run(self, cluster: str):
-        return json.dumps(
-            {
-                "image": "us.gcr.io/sentryio/xds:20200921",
-                "name": "bootstrap-xds-proxy",
-                "command": [
-                    "sh",
-                    "-ec",
-                    XDS_BOOTSTRAP_ENTRYPOINT.format(cluster=cluster).strip(),
-                ],
-                "volumeMounts": [
-                    {"name": "envoy-bootstrap-data", "mountPath": "/data"}
-                ],
-            }
-        )
-
-
-class XDSProxyVolume(SimpleExtension):
-    def run(self, json_encode=True):
-        volume = {"name": "envoy-bootstrap-data", "emptyDir": {}}
-        if json_encode:
-            return json.dumps(volume)
-        return volume
-
-
-class XDSEDSClusterConfig(SimpleExtension):
-    """
-    Generate the XDS EDS config for use in an envoy cluster definition.
-    """
-
-    def run(self, service_name: str, refresh_delay: str = "1s") -> str:
-        return json.dumps(
-            {
-                "service_name": service_name,
-                "eds_config": {
-                    "api_config_source": {
-                        "api_type": "REST",
-                        "cluster_names": ["xds_cluster"],
-                        "refresh_delay": refresh_delay,
-                    },
                 },
             }
         )

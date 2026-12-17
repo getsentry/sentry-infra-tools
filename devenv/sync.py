@@ -1,29 +1,21 @@
 from __future__ import annotations
 
-from devenv.lib import venv, gcloud, config
-from devenv.constants import SYSTEM_MACHINE
+from devenv.constants import DARWIN, homebrew_bin
+from devenv.lib import brew, fs, gcloud, proc, uv
 
 
 def main(context: dict[str, str]) -> int:
-    repo = context["repo"]
     reporoot = context["reporoot"]
 
-    cfg = config.get_repo(reporoot)
-    gcloud.install(
-        cfg["gcloud"]["version"],
-        cfg["gcloud"][SYSTEM_MACHINE],
-        cfg["gcloud"][f"{SYSTEM_MACHINE}_sha256"],
-        reporoot,
-    )
+    # gcloud comes from brew now; remove the copy devenv used to install.
+    gcloud.uninstall(fs.ensure_binroot(reporoot))
 
-    venv_dir, python_version, requirements, editable_paths, bins = venv.get(
-        reporoot, repo
-    )
-    url, sha256 = config.get_python(reporoot, python_version)
-    print(f"ensuring {repo} venv at {venv_dir}...")
-    venv.ensure(venv_dir, python_version, url, sha256)
+    if DARWIN:
+        brew.install()
+        proc.run((f"{homebrew_bin}/brew", "bundle"), cwd=reporoot)
 
-    print(f"syncing {repo} with {requirements}...")
-    venv.sync(reporoot, venv_dir, requirements, editable_paths, bins)
+    # uv creates .venv on the Python in .python-version.
+    print("syncing .venv ...")
+    proc.run((uv.find(), "sync", "--frozen", "--quiet", "--active"), cwd=reporoot)
 
     return 0

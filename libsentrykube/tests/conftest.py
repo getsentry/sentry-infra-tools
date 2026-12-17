@@ -1,13 +1,12 @@
 import os
-from typing import Iterator, Generator, List
 import tempfile
 from pathlib import Path
-
-from yaml import safe_dump
+from typing import Generator, Iterator, List
 
 import pytest
-from libsentrykube.utils import set_workspace_root_start
-from libsentrykube.utils import workspace_root
+from yaml import safe_dump
+
+from libsentrykube.utils import set_workspace_root_start, workspace_root
 
 
 @pytest.fixture(autouse=True)

@@ -25,15 +25,11 @@ def _get_cluster_credentials(context: str) -> None:
     # example context: gke_internal-sentry_us-central1-b_zdpwkxst
     parts = context.split("_")
     if len(parts) != 4 or parts[0] != "gke":
-        logger.debug(
-            "Invalid context format: got %d parts, prefix=%s",
-            len(parts),
-            parts[0] if parts else "",
+        logger.info(
+            "Context %s is not in gke_PROJECT_REGION_CLUSTER format, skipping automatic credential fetch",
+            context,
         )
-        raise click.ClickException(
-            f"Invalid GKE context format: {context}\n"
-            "Expected format: gke_PROJECT_REGION_CLUSTER"
-        )
+        return
 
     _, project, region, cluster = parts
     logger.debug(
@@ -52,7 +48,9 @@ def _get_cluster_credentials(context: str) -> None:
         "--project",
         project,
     ]
-    click.echo(f"Running: {' '.join(cmd)}")
+    # stderr, so commands that print machine-readable output (e.g. `-o json`)
+    # aren't corrupted on the run that fetches credentials.
+    click.echo(f"Running: {' '.join(cmd)}", err=True)
     # Set KUBECONFIG to ensure gcloud writes to the same path we read from
     env = os.environ.copy()
     env["KUBECONFIG"] = KUBE_CONFIG_PATH
@@ -115,12 +113,14 @@ def ensure_iap_tunnel(ctx: click.core.Context) -> str:
         if server is None:
             logger.debug("Context not found, need to fetch credentials")
             return True
-        if not server.endswith("gke.goog"):
-            logger.debug(
-                "Server %s does not end with gke.goog, need to re-fetch with --dns-endpoint",
-                server,
-            )
-            return True
+        parts = context.split("_")
+        if len(parts) == 4 and parts[0] == "gke":
+            if not server.endswith("gke.goog"):
+                logger.debug(
+                    "Server %s does not end with gke.goog, need to re-fetch with --dns-endpoint",
+                    server,
+                )
+                return True
         return False
 
     if _needs_credential_fetch():
@@ -132,7 +132,8 @@ def ensure_iap_tunnel(ctx: click.core.Context) -> str:
             if server is None:
                 logger.debug("Context still not found after credential fetch")
                 raise click.ClickException(
-                    f"Failed to add context {context} to kubeconfig after credential fetch"
+                    f"Context '{context}' not found in kubeconfig and could not be fetched automatically.\n"
+                    "Ensure the context exists in your kubeconfig or is in gke_PROJECT_REGION_CLUSTER format."
                 )
             else:
                 logger.debug(

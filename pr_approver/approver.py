@@ -1,14 +1,14 @@
-from typing import Sequence, Tuple, Set, MutableSequence
-import glob
-from pathlib import Path
-import os
 import argparse
-import re
+import glob
 import importlib
+import os
+import re
 import sys
-from pr_approver.gh import accept_pr, dismiss_acceptance
-from pr_approver.rules import diff_approver, ApprovalDecision
+from pathlib import Path
+from typing import MutableSequence, Sequence, Set, Tuple
 
+from pr_approver.gh import accept_pr, dismiss_acceptance
+from pr_approver.rules import ApprovalDecision, diff_approver
 
 config_parser = re.compile(r"^(?P<pattern>\S+)\s+(?P<module>.+)$")
 
@@ -139,7 +139,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     config: MutableSequence[Tuple[str, diff_approver]] = []
     with open(config_path, "r") as f:
         for line in f.readlines():
-            if line and not line.startswith("#"):
+            if line.strip() and not line.startswith("#"):
                 match = config_parser.search(line)
                 assert match is not None
                 pattern = match.group("pattern")

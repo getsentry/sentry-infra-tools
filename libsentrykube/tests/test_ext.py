@@ -4,19 +4,17 @@ from unittest.mock import patch
 import pytest
 
 from libsentrykube.ext import (
+    ExternalMacro,
+    RenderExternal,
     build_annotation_data,
     build_label_data,
-    EnvoyNativeSidecar,
-    ExternalMacro,
     format_docs,
     format_people,
     format_slack_channels,
     format_slos,
     format_teams,
     get_var_from_dicts,
-    RenderExternal,
 )
-
 
 mock_service_data = {
     "alert_slack_channels": ["feed-datdog"],
@@ -350,119 +348,6 @@ def test_get_var_from_multilevel_dicts():
     )
 
 
-class TestEnvoyNativeSidecar:
-    @pytest.fixture(autouse=True)
-    def setup(self):
-        EnvoyNativeSidecar.install("envoy_native_sidecar")
-        self.ext = EnvoyNativeSidecar()
-
-    def _parse(self, result):
-        import json
-
-        return json.loads(result)
-
-    def test_basic_output_has_restart_policy(self):
-        res = self._parse(self.ext.run(cluster="test-cluster"))
-        assert res["restartPolicy"] == "Always"
-        assert res["name"] == "envoy"
-        assert res["image"] == "envoyproxy/envoy-alpine:v1.16.0"
-
-    def test_no_lifecycle_by_default(self):
-        res = self._parse(self.ext.run(cluster="test-cluster"))
-        assert "lifecycle" not in res
-
-    def test_pre_stop_wait_adds_lifecycle(self):
-        res = self._parse(self.ext.run(cluster="test-cluster", preStopWait=5))
-        assert res["lifecycle"]["preStop"]["exec"]["command"] == [
-            "/bin/sh",
-            "-c",
-            "/bin/sleep 5",
-        ]
-
-    def test_admin_adds_default_startup_probe(self):
-        admin = {"address": "127.0.0.1", "port": 9901}
-        res = self._parse(self.ext.run(cluster="test-cluster", admin=admin))
-        assert res["startupProbe"] == {
-            "httpGet": {"path": "/ready", "port": 9901},
-            "initialDelaySeconds": 1,
-            "periodSeconds": 2,
-            "failureThreshold": 30,
-        }
-
-    def test_explicit_startup_probe_overrides_default(self):
-        admin = {"address": "127.0.0.1", "port": 9901}
-        custom_probe = {
-            "tcpSocket": {"port": 9901},
-            "periodSeconds": 5,
-            "failureThreshold": 10,
-        }
-        res = self._parse(
-            self.ext.run(cluster="test-cluster", admin=admin, startupProbe=custom_probe)
-        )
-        assert res["startupProbe"] == custom_probe
-
-    def test_no_startup_probe_without_admin(self):
-        res = self._parse(self.ext.run(cluster="test-cluster"))
-        assert "startupProbe" not in res
-
-    def test_draining_with_admin(self):
-        admin = {"address": "127.0.0.1", "port": 9901}
-        draining = {"drain_listeners": True}
-        res = self._parse(
-            self.ext.run(cluster="test-cluster", admin=admin, draining=draining)
-        )
-        pre_stop = res["lifecycle"]["preStop"]["exec"]["command"][2]
-        assert "drain_listeners?graceful" in pre_stop
-        assert "/bin/sleep" not in pre_stop
-
-    def test_draining_without_admin_raises(self):
-        draining = {"drain_listeners": True}
-        with pytest.raises(ValueError, match="'admin' configuration is required"):
-            self.ext.run(cluster="test-cluster", draining=draining)
-
-    def test_custom_pre_stop_command(self):
-        custom_cmd = "/usr/bin/custom-shutdown"
-        res = self._parse(
-            self.ext.run(cluster="test-cluster", custom_pre_stop_command=custom_cmd)
-        )
-        assert res["lifecycle"]["preStop"]["exec"]["command"] == [
-            "/bin/sh",
-            "-c",
-            custom_cmd,
-        ]
-
-    def test_custom_resources(self):
-        custom_resources = {
-            "requests": {"cpu": "100m", "memory": "128Mi"},
-            "limits": {"memory": "256Mi"},
-        }
-        res = self._parse(
-            self.ext.run(cluster="test-cluster", resources=custom_resources)
-        )
-        assert res["resources"] == custom_resources
-
-    def test_probes(self):
-        liveness = {"httpGet": {"path": "/healthz", "port": 8080}}
-        readiness = {"httpGet": {"path": "/ready", "port": 8080}}
-        res = self._parse(
-            self.ext.run(
-                cluster="test-cluster",
-                livenessProbe=liveness,
-                readinessProbe=readiness,
-            )
-        )
-        assert res["livenessProbe"] == liveness
-        assert res["readinessProbe"] == readiness
-
-    def test_custom_version(self):
-        res = self._parse(self.ext.run(cluster="test-cluster", version="1.28.0"))
-        assert res["image"] == "envoyproxy/envoy-alpine:v1.28.0"
-
-    def test_envoy_uid_env(self):
-        res = self._parse(self.ext.run(cluster="test-cluster"))
-        assert {"name": "ENVOY_UID", "value": "0"} in res["env"]
-
-
 def test_get_var_from_dicts_converts_non_strings():
     # Test with integer value
     assert get_var_from_dicts("number", {"number": 42}) == 42
@@ -549,3 +434,70 @@ def test_render_external_class_not_found():
 
     with pytest.raises(ValueError):
         render_external.run("libsentrykube.tests.test_ext.NotAnExternalMacro", context)
+
+
+def _make_cron_job(containers):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        spec=SimpleNamespace(
+            job_template=SimpleNamespace(
+                spec=SimpleNamespace(
+                    template=SimpleNamespace(
+                        spec=SimpleNamespace(containers=containers)
+                    )
+                )
+            )
+        )
+    )
+
+
+def _cronjob_image_ext():
+    from libsentrykube.ext import CronJobImage
+
+    CronJobImage.install("cronjob_image")
+    return CronJobImage()
+
+
+def test_cronjob_image_offline_returns_default(monkeypatch):
+    monkeypatch.setenv("KUBERNETES_OFFLINE", "1")
+    ext = _cronjob_image_ext()
+    assert ext.run("sentry-system/x-cronjob", "x", "img:latest") == "img:latest"
+
+
+def test_cronjob_image_env_override(monkeypatch):
+    monkeypatch.delenv("KUBERNETES_OFFLINE", raising=False)
+    monkeypatch.setenv("DEPLOYMENT_IMAGE", "img:override")
+    ext = _cronjob_image_ext()
+    assert ext.run("sentry-system/x-cronjob", "x", "img:latest") == "img:override"
+
+
+def test_cronjob_image_returns_live_image(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.delenv("KUBERNETES_OFFLINE", raising=False)
+    monkeypatch.delenv("DEPLOYMENT_IMAGE", raising=False)
+
+    cron_job = _make_cron_job([SimpleNamespace(name="x", image="img:abc123")])
+    with (
+        patch("libsentrykube.ext.kube_get_client"),
+        patch("libsentrykube.ext.BatchV1Api") as api,
+    ):
+        api.return_value.read_namespaced_cron_job.return_value = cron_job
+        ext = _cronjob_image_ext()
+        assert ext.run("sentry-system/x-cronjob", "x", "img:latest") == "img:abc123"
+
+
+def test_cronjob_image_missing_returns_default(monkeypatch):
+    from kubernetes.client.rest import ApiException
+
+    monkeypatch.delenv("KUBERNETES_OFFLINE", raising=False)
+    monkeypatch.delenv("DEPLOYMENT_IMAGE", raising=False)
+
+    with (
+        patch("libsentrykube.ext.kube_get_client"),
+        patch("libsentrykube.ext.BatchV1Api") as api,
+    ):
+        api.return_value.read_namespaced_cron_job.side_effect = ApiException(status=404)
+        ext = _cronjob_image_ext()
+        assert ext.run("sentry-system/missing", "x", "img:latest") == "img:latest"

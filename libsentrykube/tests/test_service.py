@@ -1,29 +1,30 @@
-import pytest
-import tempfile
-from libsentrykube.context import init_cluster_context
 import os
+import tempfile
 from pathlib import Path
-from unittest.mock import patch, Mock, mock_open
+from unittest.mock import Mock, mock_open, patch
 
+import pytest
+
+from libsentrykube.context import init_cluster_context
 from libsentrykube.service import (
     MergeConfig,
+    get_deployment_image,
     get_hierarchical_value_overrides,
     get_service_ctx,
     get_service_ctx_overrides,
     get_service_data,
-    get_service_values,
-    get_service_value_overrides,
-    get_tools_managed_service_value_overrides,
-    get_service_value_override_path,
+    get_service_flags,
     get_service_path,
     get_service_template_files,
-    write_managed_values_overrides,
+    get_service_value_override_path,
+    get_service_value_overrides,
+    get_service_values,
+    get_tools_managed_service_value_overrides,
     merge_values_files_no_conflict,
-    get_service_flags,
+    offline_image_default,
+    write_managed_values_overrides,
 )
-from libsentrykube.utils import set_workspace_root_start
-from libsentrykube.utils import workspace_root
-
+from libsentrykube.utils import set_workspace_root_start, workspace_root
 
 expected_service_data = {
     "saas": {"customer": {"service1": {}, "service2": {"key3": "three"}}}
@@ -638,9 +639,18 @@ consumer_groups:
             ctx = get_service_ctx("test-service", MergeConfig.defaults())
 
         # Resources do not reference the same underlying object
-        assert ctx["consumer_groups"]["consumer-a"] is not ctx["consumer_groups"]["consumer-b"]
-        assert ctx["consumer_groups"]["consumer-a"] is not ctx["consumer_groups"]["consumer-c"]
-        assert ctx["consumer_groups"]["consumer-b"] is not ctx["consumer_groups"]["consumer-c"]
+        assert (
+            ctx["consumer_groups"]["consumer-a"]
+            is not ctx["consumer_groups"]["consumer-b"]
+        )
+        assert (
+            ctx["consumer_groups"]["consumer-a"]
+            is not ctx["consumer_groups"]["consumer-c"]
+        )
+        assert (
+            ctx["consumer_groups"]["consumer-b"]
+            is not ctx["consumer_groups"]["consumer-c"]
+        )
 
         # Modifying one consumer object should not affect the others
         ctx["consumer_groups"]["consumer-a"]["replicas"] = 10
@@ -681,16 +691,133 @@ workers:
             ctx = get_service_ctx("test-service", MergeConfig.defaults())
 
         # Nested dicts are independent
-        assert ctx["workers"]["worker-primary"]["resources"] is not ctx["workers"]["worker-secondary"]["resources"]
-        assert ctx["workers"]["worker-primary"]["resources"]["requests"] is not ctx["workers"]["worker-secondary"]["resources"]["requests"]
+        assert (
+            ctx["workers"]["worker-primary"]["resources"]
+            is not ctx["workers"]["worker-secondary"]["resources"]
+        )
+        assert (
+            ctx["workers"]["worker-primary"]["resources"]["requests"]
+            is not ctx["workers"]["worker-secondary"]["resources"]["requests"]
+        )
 
         # Nested lists are independent
-        assert ctx["workers"]["worker-primary"]["env_vars"] is not ctx["workers"]["worker-secondary"]["env_vars"]
+        assert (
+            ctx["workers"]["worker-primary"]["env_vars"]
+            is not ctx["workers"]["worker-secondary"]["env_vars"]
+        )
 
         # Modify nested structures in worker-primary
         ctx["workers"]["worker-primary"]["resources"]["requests"]["memory"] = "8Gi"
-        ctx["workers"]["worker-primary"]["env_vars"].append({"name": "NEW_VAR", "value": "test"})
+        ctx["workers"]["worker-primary"]["env_vars"].append(
+            {"name": "NEW_VAR", "value": "test"}
+        )
 
         # worker-secondary should be unaffected
-        assert ctx["workers"]["worker-secondary"]["resources"]["requests"]["memory"] == "2Gi"
+        assert (
+            ctx["workers"]["worker-secondary"]["resources"]["requests"]["memory"]
+            == "2Gi"
+        )
         assert len(ctx["workers"]["worker-secondary"]["env_vars"]) == 2
+
+
+def test_write_managed_file_invalidates_the_values_cache(config_structure) -> None:
+    # quickpatch writes this file and renders from the same process.
+    from libsentrykube.kube import _consolidate_variables
+
+    start_workspace_root = workspace_root().as_posix()
+    set_workspace_root_start(config_structure)
+    os.environ["SENTRY_KUBE_CONFIG_FILE"] = str(
+        workspace_root() / "cli_config/configuration.yaml"
+    )
+    init_cluster_context("customer1", "cluster1")
+
+    before = _consolidate_variables("customer1", "my_service", "cluster1")
+    assert "patched" not in before
+
+    write_managed_values_overrides(
+        {"patched": "value"}, "my_service", "customer1", "cluster1"
+    )
+
+    after = _consolidate_variables("customer1", "my_service", "cluster1")
+    assert after["patched"] == "value"
+
+    set_workspace_root_start(start_workspace_root)
+
+
+def _write_flags(path: Path, text: str) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "_sk_flags.yaml").write_text(text)
+
+
+@pytest.mark.parametrize(
+    "region, expected",
+    [
+        (None, {"server_side_apply": False, "jinja_whitespace_easymode": False}),
+        ("us", {"server_side_apply": False, "jinja_whitespace_easymode": False}),
+        ("s4s2", {"server_side_apply": True, "jinja_whitespace_easymode": False}),
+        ("de", {"server_side_apply": False, "jinja_whitespace_easymode": True}),
+    ],
+)
+def test_get_service_flags_region_overrides(tmp_path, region, expected):
+    """A region's _sk_flags.yaml overrides individual service-wide flags."""
+    _write_flags(
+        tmp_path, "server_side_apply: false\njinja_whitespace_easymode: false\n"
+    )
+    _write_flags(tmp_path / "region_overrides" / "s4s2", "server_side_apply: true\n")
+    _write_flags(
+        tmp_path / "region_overrides" / "saas" / "de",
+        "jinja_whitespace_easymode: true\n",
+    )
+
+    with patch("libsentrykube.service.get_service_path", return_value=tmp_path):
+        assert get_service_flags("test-service", region_name=region) == expected
+
+
+def test_get_service_flags_region_override_without_service_flags(tmp_path):
+    _write_flags(tmp_path / "region_overrides" / "us", "include_crds: true\n")
+
+    with patch("libsentrykube.service.get_service_path", return_value=tmp_path):
+        assert get_service_flags("test-service", region_name="us") == {
+            "include_crds": True
+        }
+        assert get_service_flags("test-service", region_name="de") == {}
+
+
+@pytest.mark.parametrize(
+    "default,expected",
+    [
+        (
+            "us-docker.pkg.dev/sentryio/snuba-mr/image:latest",
+            "us-docker.pkg.dev/sentryio/snuba-mr/image:_TAG_DOES_NOT_EXIST",
+        ),
+        (
+            "us-docker.pkg.dev/sentryio/snuba-mr/image:_TAG_DOES_NOT_EXIST",
+            "us-docker.pkg.dev/sentryio/snuba-mr/image:_TAG_DOES_NOT_EXIST",
+        ),
+        ("localhost:5000/vroom", "localhost:5000/vroom:_TAG_DOES_NOT_EXIST"),
+        ("gcr.io/x/y@sha256:" + "a" * 64, "gcr.io/x/y:_TAG_DOES_NOT_EXIST"),
+    ],
+)
+def test_offline_image_default_with_placeholder_mode(monkeypatch, default, expected):
+    monkeypatch.setenv("SENTRY_KUBE_IMAGE_PLACEHOLDER", "1")
+    assert offline_image_default(default) == expected
+
+
+def test_offline_image_default_without_placeholder_mode(monkeypatch):
+    monkeypatch.delenv("SENTRY_KUBE_IMAGE_PLACEHOLDER", raising=False)
+    assert offline_image_default("r/x:latest") == "r/x:latest"
+
+
+def test_helpers_use_placeholder_mode_offline(monkeypatch):
+    from libsentrykube.ext import CronJobImage, StatefulSetImage
+
+    monkeypatch.setenv("KUBERNETES_OFFLINE", "1")
+    monkeypatch.setenv("SENTRY_KUBE_IMAGE_PLACEHOLDER", "1")
+    assert (
+        get_deployment_image("d", "c", "r/x:latest", quiet=True)
+        == "r/x:_TAG_DOES_NOT_EXIST"
+    )
+    assert (
+        StatefulSetImage.run(None, "s", "c", "r/x:latest") == "r/x:_TAG_DOES_NOT_EXIST"
+    )
+    assert CronJobImage.run(None, "j", "c", "r/x:latest") == "r/x:_TAG_DOES_NOT_EXIST"

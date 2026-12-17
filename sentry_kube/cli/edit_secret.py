@@ -1,12 +1,11 @@
 import copy
 import difflib
-from base64 import b64decode
-from base64 import b64encode
+from base64 import b64decode, b64encode
 
 import click
-from kubernetes.client import CoreV1Api
-from kubernetes.client import V1Secret
+from kubernetes.client import CoreV1Api, V1ObjectMeta, V1Secret
 from kubernetes.client.rest import ApiException
+
 from libsentrykube.events import report_event_for_service
 from libsentrykube.utils import kube_get_client
 
@@ -80,7 +79,7 @@ def edit_secret(ctx, secret_name, namespace, no_backup):
         except ApiException as exc:
             if exc.status == 404:
                 body = V1Secret()
-                body.metadata = {"name": backup_secret_name}
+                body.metadata = V1ObjectMeta(name=backup_secret_name)
                 body.data = backup_data
                 api.create_namespaced_secret(namespace, body)
             else:

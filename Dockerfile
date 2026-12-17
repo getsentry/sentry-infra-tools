@@ -1,6 +1,9 @@
 ### Build arguments:
+# SENTRY_KUBE_VERSION -- sentry-infra-tools package version to install
 # SENTRY_KUBE_KUBECTL_VERSION -- kubectl version that sentry-kube will download
-FROM python:3.12
+# PYTHON_VERSION -- Python version, from .python-version
+ARG PYTHON_VERSION
+FROM python:${PYTHON_VERSION}
 
 RUN apt-get update && \
   apt-get install -y git curl wget jq --no-install-recommends && \
@@ -32,7 +35,6 @@ RUN HELM_SHA256="2315941a13291c277dac9f65e75ead56386440d3907e0540bf157ae70f18834
 
 ### Install sentry-kube
 ENV VIRTUAL_ENV=1
-ENV SENTRY_KUBE_INSTALL_GIT_HOOKS=0
 ENV SENTRY_KUBE_ROOT="/work"
 ENV SENTRY_KUBE_CONFIG_FILE="/work/configuration.yaml"
 ENV KUBECONFIG_PATH=$SENTRY_KUBE_ROOT/.kube/config
@@ -45,7 +47,7 @@ ARG SENTRY_KUBE_KUBECTL_VERSION
 # Persist the version as an environment variable so that subsequent "sentry-kube" calls in the
 # live container would pick it up too.
 ENV SENTRY_KUBE_KUBECTL_VERSION=${SENTRY_KUBE_KUBECTL_VERSION}
-RUN pip install --index-url https://pypi.devinfra.sentry.io/simple sentry-infra-tools==${SENTRY_KUBE_VERSION} && rm -rf /root/.cache
+RUN pip install --index-url https://sfw.security.sentry.io/pypi/simple sentry-infra-tools==${SENTRY_KUBE_VERSION} && rm -rf /root/.cache
 
 ### Prepare the working directory
 WORKDIR /work

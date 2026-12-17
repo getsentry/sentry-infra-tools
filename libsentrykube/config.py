@@ -2,15 +2,24 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional, Sequence
-from types import MappingProxyType
 from functools import cache
+from types import MappingProxyType
+from typing import Any, Dict, Mapping, Optional, Sequence
 
 from yaml import SafeLoader, load
 
 from libsentrykube.utils import workspace_root
 
 DEFAULT_CONFIG = "cli_config/configuration.yaml"
+
+# Published by sentry-options-automator; used to build a sentry-options schema
+# snapshot unless `sentry-kube options set --repos-config` is given.
+# Override per-repo with the `options_automator_repos_config_url` top-level
+# key in cli_config/configuration.yaml.
+DEFAULT_OPTIONS_AUTOMATOR_REPOS_CONFIG_URL = (
+    "https://raw.githubusercontent.com/getsentry/"
+    "sentry-options-automator/refs/heads/main/repos.json"
+)
 
 
 @dataclass(frozen=True)
@@ -80,27 +89,43 @@ class SiloRegion:
         )
 
 
+@cache
+def _load_config(config_file_name: str):
+    # Keyed on the path so a different SENTRY_KUBE_CONFIG_FILE still reloads.
+    with open(config_file_name) as file:
+        configuration = load(file, Loader=SafeLoader)
+
+        assert "silo_regions" in configuration, (
+            "silo_regions entry not present in the config"
+        )
+        silo_regions = {
+            name: SiloRegion.from_conf(conf)
+            for name, conf in configuration["silo_regions"].items()
+        }
+    return (
+        silo_regions,
+        configuration.get("service_container_map", {}),
+        configuration.get(
+            "options_automator_repos_config_url",
+            DEFAULT_OPTIONS_AUTOMATOR_REPOS_CONFIG_URL,
+        ),
+    )
+
+
 class Config:
     def __init__(self) -> None:
         config_file_name = os.environ.get(
             "SENTRY_KUBE_CONFIG_FILE", workspace_root() / DEFAULT_CONFIG
         )
 
-        with open(config_file_name) as file:
-            configuration = load(file, Loader=SafeLoader)
-
-            assert "silo_regions" in configuration, (
-                "silo_regions entry not present in the config"
-            )
-            silo_regions = {
-                name: SiloRegion.from_conf(conf)
-                for name, conf in configuration["silo_regions"].items()
-            }
-
+        silo_regions, service_container_map, options_automator_repos_config_url = (
+            _load_config(str(config_file_name))
+        )
         self.silo_regions: Mapping[str, SiloRegion] = silo_regions
         # If the mapping is required for non-multi-tenant regions, we can add override support here to merge the default mapping with a silo_region override.
-        self.service_container_map: Mapping[str, Dict[str, str]] = configuration.get(
-            "service_container_map", {}
+        self.service_container_map: Mapping[str, Dict[str, str]] = service_container_map
+        self.options_automator_repos_config_url: str = (
+            options_automator_repos_config_url
         )
 
     @cache

@@ -5,12 +5,12 @@
 from __future__ import annotations
 
 import json
+import os
 import urllib.error
 import urllib.request
-import os
 from collections.abc import Sequence
-from libsentrykube.events import DATADOG_API_KEY
 
+from libsentrykube.events import DATADOG_API_KEY
 
 DD_API_BASE = "https://api.datadoghq.com/api/v1"
 DD_APP_BASE = "https://app.datadoghq.com"

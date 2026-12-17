@@ -1,3 +1,284 @@
+## 1.45.0
+
+### New Features ✨
+
+- (sentry-kube) Add --version flag by @tnt-sentry with @sentry-junior in [#306](https://github.com/getsentry/sentry-infra-tools/pull/306)
+
+### Bug Fixes 🐛
+
+- (argocd-sync) Clear autosync_on entries when turning autosync off by @tnt-sentry with @sentry-junior in [#307](https://github.com/getsentry/sentry-infra-tools/pull/307)
+
+## 1.44.0
+
+### New Features ✨
+
+- (argocd-sync) Require a reason to turn autosync off by @tnt-sentry with @sentry-junior in [#299](https://github.com/getsentry/sentry-infra-tools/pull/299)
+- (render) Respect legacy_materialization for Helm values by @tnt-sentry with @sentry-junior in [#305](https://github.com/getsentry/sentry-infra-tools/pull/305)
+
+## 1.43.1
+
+### Bug Fixes 🐛
+
+- (config_blob) Omit empty producer_physical_topic_override by @lvthanh03 in [#304](https://github.com/getsentry/sentry-infra-tools/pull/304)
+
+## 1.43.0
+
+### New Features ✨
+
+- (cluster) Various cluster upgrade improvements by @chazdnato in [#303](https://github.com/getsentry/sentry-infra-tools/pull/303)
+
+### Bug Fixes 🐛
+
+- (run-pod) Use the consolidated getsentry web deployment on single-tenant by @mwarkentin with @sentry-junior in [#302](https://github.com/getsentry/sentry-infra-tools/pull/302)
+
+## 1.42.6
+
+### New Features ✨
+
+- (config_blob) Apply client config overrides to topics by @lvthanh03 in [#300](https://github.com/getsentry/sentry-infra-tools/pull/300)
+
+## 1.42.5
+
+### New Features ✨
+
+#### Config Blob
+
+- Allow overriding client configs in physical topics by @bmckerry in [#298](https://github.com/getsentry/sentry-infra-tools/pull/298)
+- Pass cluster config through to the blob by @lvthanh03 in [#297](https://github.com/getsentry/sentry-infra-tools/pull/297)
+
+### Bug Fixes 🐛
+
+- (deps) Raise gitpython and black minimum versions by @oioki and @claude in [#286](https://github.com/getsentry/sentry-infra-tools/pull/286)
+
+### Internal Changes 🔧
+
+- (config_blob) Make --schema-dir required by @bmckerry in [#296](https://github.com/getsentry/sentry-infra-tools/pull/296)
+- (deps) Switch PyPI index to Socket Firewall by @oioki and @claude in [#279](https://github.com/getsentry/sentry-infra-tools/pull/279)
+- (lint) Replace black and isort with ruff by @mwarkentin with @sentry-junior in [#294](https://github.com/getsentry/sentry-infra-tools/pull/294)
+- Ignore ruff migration commit in git blame by @mwarkentin with @sentry-junior in [#295](https://github.com/getsentry/sentry-infra-tools/pull/295)
+
+## 1.42.4
+
+### New Features ✨
+
+#### Config Blob
+
+- Add schema validation by @bmckerry in [#292](https://github.com/getsentry/sentry-infra-tools/pull/292)
+- Add consumer_config fields by @bmckerry in [#291](https://github.com/getsentry/sentry-infra-tools/pull/291)
+
+### Internal Changes 🔧
+
+- (validator) Remove default schema legend by @bmckerry in [#290](https://github.com/getsentry/sentry-infra-tools/pull/290)
+
+## 1.42.3
+
+### Bug Fixes 🐛
+
+- (config_blob) Remove null keys from blob dict by @bmckerry in [#289](https://github.com/getsentry/sentry-infra-tools/pull/289)
+
+## 1.42.2
+
+### Bug Fixes 🐛
+
+- (config_blob) Add top-level key by @bmckerry in [#288](https://github.com/getsentry/sentry-infra-tools/pull/288)
+
+## 1.42.1
+
+- temp(config_blob): add shim for splitting sliced topics into separate… by @bmckerry in [#287](https://github.com/getsentry/sentry-infra-tools/pull/287)
+
+## 1.42.0
+
+### New Features ✨
+
+- (config) Add script for materializing Arroyo config blob by @bmckerry in [#283](https://github.com/getsentry/sentry-infra-tools/pull/283)
+- (sentry-kube) Cluster upgrade survives API blips and interrupted runs by @chazdnato in [#282](https://github.com/getsentry/sentry-infra-tools/pull/282)
+
+### Bug Fixes 🐛
+
+- (pr-approver) Skip whitespace-only lines in approver config by @dmajere in [#285](https://github.com/getsentry/sentry-infra-tools/pull/285)
+- (sentry-kube) Don't report to Sentry in CI or under pytest by @sentry-junior in [#280](https://github.com/getsentry/sentry-infra-tools/pull/280)
+- Align autosync and selfheal hyphenation by @markstory in [#281](https://github.com/getsentry/sentry-infra-tools/pull/281)
+
+### Documentation 📚
+
+- (run-pod) Drop envdir++ from the getsentry examples by @oioki in [#284](https://github.com/getsentry/sentry-infra-tools/pull/284)
+
+## 1.41.0
+
+### New Features ✨
+
+- (sentry-kube) Use debug image in run-pod and debug by @oioki and @claude in [#276](https://github.com/getsentry/sentry-infra-tools/pull/276)
+
+### Internal Changes 🔧
+
+- (release) Bump craft to 3.9.0 and update config by @BYK with @sentry-junior in [#274](https://github.com/getsentry/sentry-infra-tools/pull/274)
+- Bump Python to 3.11.18 by @oioki in [#278](https://github.com/getsentry/sentry-infra-tools/pull/278)
+
+## 1.40.2
+
+### New Features ✨
+
+- (config_builder) Decouple shared_configs structure from config_builder by @bmckerry in [#273](https://github.com/getsentry/sentry-infra-tools/pull/273)
+- (options) Adds the ability to use the sentry-options breakglass in different namespaces by @kenzoengineer in [#277](https://github.com/getsentry/sentry-infra-tools/pull/277)
+- (sentry-kube) Make `cluster upgrade` serial and verified, add `cluster watch` by @chazdnato in [#275](https://github.com/getsentry/sentry-infra-tools/pull/275)
+
+### Other
+
+- sentry-kube: argocd-sync command for autosync and self-heal by @tnt-sentry in [#270](https://github.com/getsentry/sentry-infra-tools/pull/270)
+
+## 1.40.1
+
+- sentry-kube: opt-in placeholder tag for offline image helpers by @tnt-sentry in [#264](https://github.com/getsentry/sentry-infra-tools/pull/264)
+
+## 1.40.0
+
+### Internal Changes 🔧
+
+- (iap-service) Missed labels override in additional resources by @dmajere in [#269](https://github.com/getsentry/sentry-infra-tools/pull/269)
+
+## 1.39.0
+
+### Internal Changes 🔧
+
+- (iap-service) Allow to specify service labels by @dmajere in [#268](https://github.com/getsentry/sentry-infra-tools/pull/268)
+
+## 1.38.0
+
+### New Features ✨
+
+- (sentry-kube) Support region overrides in \_sk_flags.yaml by @mwarkentin in [#266](https://github.com/getsentry/sentry-infra-tools/pull/266)
+
+### Internal Changes 🔧
+
+- (sentry-kube) Remove detect-drift command and Linear/Jira drift clients by @sentry-junior in [#263](https://github.com/getsentry/sentry-infra-tools/pull/263)
+
+## 1.37.0
+
+### New Features ✨
+
+- (helm) Opt helm services into rendering CRDs via \_sk_flags.yaml by @mwarkentin in [#265](https://github.com/getsentry/sentry-infra-tools/pull/265)
+
+## 1.36.0
+
+### Bug Fixes 🐛
+
+- (sentry-kube) Make debug containers usable for getsentry pods by @oioki in [#262](https://github.com/getsentry/sentry-infra-tools/pull/262)
+
+## 1.35.1
+
+### Bug Fixes 🐛
+
+- (sentry-kube) Print the credential fetch command to stderr by @mwarkentin in [#261](https://github.com/getsentry/sentry-infra-tools/pull/261)
+
+## 1.35.0
+
+### New Features ✨
+
+#### Sentry Kube
+
+- Add `cluster nodepools` by @mwarkentin in [#258](https://github.com/getsentry/sentry-infra-tools/pull/258)
+- Add `cluster versions` and `cluster upgrade` subcommands by @mwarkentin in [#255](https://github.com/getsentry/sentry-infra-tools/pull/255)
+- Add `cluster network` for GKE cluster networking by @mwarkentin in [#254](https://github.com/getsentry/sentry-infra-tools/pull/254)
+
+### Internal Changes 🔧
+
+- Speed up dependency and kube-linter installs by @mwarkentin in [#260](https://github.com/getsentry/sentry-infra-tools/pull/260)
+
+## 1.34.2
+
+### New Features ✨
+
+- (sentry-kube) Add options subcommand breakglass by @joshuarli in [#252](https://github.com/getsentry/sentry-infra-tools/pull/252)
+
+### Bug Fixes 🐛
+
+- (sentry-kube) Default run-pod to getsentry-control in control silo by @oioki in [#256](https://github.com/getsentry/sentry-infra-tools/pull/256)
+
+### Other
+
+- render_services: skip legacy materialization per service by @tnt-sentry in [#257](https://github.com/getsentry/sentry-infra-tools/pull/257)
+- fix cloudbuild by @joshuarli in [#253](https://github.com/getsentry/sentry-infra-tools/pull/253)
+
+## 1.34.1
+
+- kube: copy consolidated values without copy.deepcopy by @tnt-sentry in [#249](https://github.com/getsentry/sentry-infra-tools/pull/249)
+- kube: cache the jinja environment per service by @tnt-sentry in [#248](https://github.com/getsentry/sentry-infra-tools/pull/248)
+- config: cache the parsed config file by path by @tnt-sentry in [#247](https://github.com/getsentry/sentry-infra-tools/pull/247)
+
+## 1.34.0
+
+- kube: cache consolidated service values by @tnt-sentry in [#246](https://github.com/getsentry/sentry-infra-tools/pull/246)
+
+## 1.33.0
+
+### Bug Fixes 🐛
+
+- (sentry-kube) Collapse gocd and script-runner Sentry environments by @mwarkentin in [#245](https://github.com/getsentry/sentry-infra-tools/pull/245)
+
+## 1.32.3
+
+- No documented changes.
+
+## 1.32.1
+
+### Bug Fixes 🐛
+
+- (ext) Register cronjob_image entry point in the released package by @oioki in [#238](https://github.com/getsentry/sentry-infra-tools/pull/238)
+
+## 1.32.0
+
+### New Features ✨
+
+- (ext) Add cronjob_image macro for SHA-pinned CronJob deploys by @oioki in [#237](https://github.com/getsentry/sentry-infra-tools/pull/237)
+
+### Internal Changes 🔧
+
+- Remove XDS envoy extensions by @oioki in [#236](https://github.com/getsentry/sentry-infra-tools/pull/236)
+- Remove EnvoyNativeSidecar extension by @oioki in [#235](https://github.com/getsentry/sentry-infra-tools/pull/235)
+
+## 1.31.0
+
+- No documented changes.
+
+## 0.31.0
+
+### Bug Fixes 🐛
+
+- Make render_services exit non-zero on materialization failures by @mwarkentin in [#232](https://github.com/getsentry/sentry-infra-tools/pull/232)
+
+## 1.30.3
+
+### Bug Fixes 🐛
+
+- (debug) Pass namespace to kubectl command by @Dav1dde in [#230](https://github.com/getsentry/sentry-infra-tools/pull/230)
+
+### Other
+
+- Adds more custom types to be excluded in run-job. by @ellisonmarks in [#231](https://github.com/getsentry/sentry-infra-tools/pull/231)
+- rm(ext): Remove unused macro by @dmajere in [#229](https://github.com/getsentry/sentry-infra-tools/pull/229)
+
+## 1.30.2
+
+### Internal Changes 🔧
+
+- Don't enforce stage match for non-CI work by @rgibert in [#228](https://github.com/getsentry/sentry-infra-tools/pull/228)
+
+## 1.30.1
+
+### Internal Changes 🔧
+
+- (dd) Don't report events for non-prod regions by @rgibert in [#227](https://github.com/getsentry/sentry-infra-tools/pull/227)
+
+## 1.30.0
+
+### Internal Changes 🔧
+
+- (iap) Handle non-gke clusters better by @rgibert in [#226](https://github.com/getsentry/sentry-infra-tools/pull/226)
+
+### Other
+
+- Create the first revision of the secret if one doesn't exist yet by @BojanOro in [#225](https://github.com/getsentry/sentry-infra-tools/pull/225)
+
 ## 1.29.2
 
 ### Bug Fixes 🐛

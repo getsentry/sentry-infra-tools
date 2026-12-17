@@ -2,7 +2,6 @@ import base64
 import copy
 import subprocess
 import tempfile
-
 from dataclasses import dataclass
 from functools import wraps
 from pathlib import Path
@@ -146,14 +145,14 @@ def _consolidate_ctx(
     region_name, service_name, cluster_name, src_files_prefix="_values"
 ):
     from libsentrykube.service import (
-        get_service_path,
-        get_service_ctx,
-        get_service_ctx_overrides,
-        get_hierarchical_value_overrides,
+        MergeConfig,
+        assert_customer_is_defined_at_most_once,
         get_common_regional_override,
         get_helm_service_data,
-        assert_customer_is_defined_at_most_once,
-        MergeConfig,
+        get_hierarchical_value_overrides,
+        get_service_ctx,
+        get_service_ctx_overrides,
+        get_service_path,
     )
 
     if src_files_prefix == "_values":
@@ -302,9 +301,9 @@ def _render_values(
     namespace=None,
 ):
     from libsentrykube.service import (
+        get_helm_service_data,
         get_service_path,
         get_service_template_files,
-        get_helm_service_data,
     )
 
     service_path = get_service_path(service_name, namespace="helm")
@@ -558,11 +557,17 @@ def render(
     kctx=None,
     bg_swap=True,
 ):
-    from libsentrykube.service import get_service_path
+    from libsentrykube.service import get_service_flags, get_service_path
 
     outputs = []
 
     service_path = get_service_path(service_name, namespace="helm")
+    # `helm template` leaves out the chart's crds/ directory unless asked, and
+    # `helm upgrade` never updates CRDs, so opting in is the only way a chart's
+    # CRDs reach the rendered output.
+    include_crds = get_service_flags(
+        service_name, namespace="helm", region_name=region_name
+    ).get("include_crds", False)
     for helm_release, targets in helm_release_ctx(
         region_name,
         service_name,
@@ -579,6 +584,8 @@ def render(
             "--namespace",
             helm_release.namespace,
         ]
+        if include_crds:
+            helm_params.append("--include-crds")
         if kctx:
             helm_params.extend(["--kube-context", kctx])
         if not helm_release.chart.is_local and not helm_release.chart.is_oci:

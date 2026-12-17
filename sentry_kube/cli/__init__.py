@@ -1,31 +1,36 @@
 import os
-import socket
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
 from pkgutil import walk_packages
-from typing import Optional
 from types import MappingProxyType
+from typing import Optional
 
 import click
 import sentry_sdk
-from libsentrykube.cluster import Cluster
-from libsentrykube.cluster import load_cluster_configuration
+
+from libsentrykube.cluster import Cluster, load_cluster_configuration
 from libsentrykube.config import Config
 from libsentrykube.customer import get_region_config
 from libsentrykube.events import ensure_datadog_api_key_set
 from libsentrykube.iap import ensure_iap_tunnel
 from libsentrykube.service import set_service_paths
-from libsentrykube.utils import die
-from libsentrykube.utils import kube_set_context
-from libsentrykube.utils import set_workspace_root_start
+from libsentrykube.utils import die, kube_set_context, set_workspace_root_start
+
+from .sentry_environment import (
+    apply_runtime_sentry_tags,
+    resolve_sentry_environment,
+    should_enable_sentry,
+)
 
 SESSION_FILE = Path("/") / "tmp" / "sentry-kube-session"
-sentry_sdk.init(
-    dsn="https://6b86f72181e2484f949994447137d64d@o1.ingest.sentry.io/4504373448540160",
-    traces_sample_rate=1.0,
-    environment=socket.gethostname(),
-)
+if should_enable_sentry():
+    sentry_sdk.init(
+        dsn="https://6b86f72181e2484f949994447137d64d@o1.ingest.sentry.io/4504373448540160",
+        traces_sample_rate=1.0,
+        environment=resolve_sentry_environment(),
+    )
+    apply_runtime_sentry_tags()
 
 
 @dataclass(frozen=True)
@@ -36,7 +41,6 @@ class CliContext:
     quiet_mode: bool
     service_monitors: MappingProxyType
     stage: str = "production"
-    service_class: Optional[str] = None
     cluster: Optional[Cluster] = None
 
 
@@ -50,6 +54,7 @@ def _configure_colors(ctx):
 
 
 @click.group()
+@click.version_option(package_name="sentry-infra-tools")
 @click.option(
     "-c",
     "--cluster",
@@ -112,6 +117,7 @@ Get kubed.
         set_workspace_root_start(root)
 
     if ctx.invoked_subcommand in (
+        "options",
         "datadog-log-terragrunt",
         "datadog-log",
         "get-regions",
@@ -153,15 +159,6 @@ Valid regions for stage '{stage}':
 """
             )
 
-        if customer_config.stage != stage:
-            die(
-                f"""Region '{customer_name}' has stage '{customer_config.stage}', not '{stage}'.
-
-Valid regions for stage '{stage}':
-{newline_customers}
-"""
-            )
-
         if not quiet:
             click.echo(f"Operating for customer {customer_name}.")
 
@@ -172,7 +169,13 @@ Valid regions for stage '{stage}':
         )
 
         context_name = cluster.services_data["context"]
-        service_class = customer_config.k8s_config.service_class
+
+        if ctx.invoked_subcommand == "argocd-sync":
+            # ArgoCD runs on the region's default cluster and manages the others as spokes.
+            context_name = load_cluster_configuration(
+                customer_config.k8s_config,
+                customer_config.k8s_config.cluster_name or "default",
+            ).services_data["context"]
 
         if ctx.invoked_subcommand == "ssh":
             ctx.obj = CliContext(
@@ -192,8 +195,10 @@ Valid regions for stage '{stage}':
             "render",
             "lint",
             "validate",
+            "cluster",
         ):
-            # Force offline, we don't need connections for these subcommands
+            # Force offline, we don't need Kubernetes connections for these
+            # subcommands (cluster only talks to the GCP APIs)
             os.environ["KUBERNETES_OFFLINE"] = "1"
 
             ctx.obj = CliContext(
@@ -203,7 +208,6 @@ Valid regions for stage '{stage}':
                 quiet_mode=quiet,
                 service_monitors=customer_config.service_monitors,
                 stage=stage,
-                service_class=service_class,
             )
             return
 
@@ -218,7 +222,6 @@ Valid regions for stage '{stage}':
             cluster=cluster,
             service_monitors=customer_config.service_monitors,
             stage=stage,
-            service_class=service_class,
         )
 
         os.environ["KUBECONFIG"] = kubeconfig = ensure_iap_tunnel(ctx)

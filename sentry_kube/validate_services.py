@@ -1,15 +1,16 @@
-from pathlib import Path
 import subprocess
+from pathlib import Path
 from typing import Sequence
-from libsentrykube.reversemap import build_index
+
+import click
+
 from libsentrykube.config import Config
 from libsentrykube.context import init_cluster_context
 from libsentrykube.kube import render_services
 from libsentrykube.lint import lint_and_print
-from libsentrykube.utils import workspace_root
+from libsentrykube.reversemap import build_index
 from libsentrykube.service import get_service_path
-
-import click
+from libsentrykube.utils import workspace_root
 
 
 @click.command()
@@ -23,11 +24,17 @@ import click
     help="Stage to operate on. Only regions with matching stage will be validated.",
     envvar="SENTRY_KUBE_STAGE",
 )
+@click.option(
+    "--combine",
+    is_flag=True,
+    help="Use combined service evaluation",
+)
 def test_services(
     filename: Sequence[str],
     skip_region: Sequence[str],
     include_region: Sequence[str],
     stage: str | None,
+    combine: bool = False,
 ) -> None:
     """
     Identifies the sentry-kube k8s services that may have been modified
@@ -92,26 +99,42 @@ def test_services(
                 rendered_lint,
             )
 
-            rendered_validate = render_services(
-                resource.customer_name, resource.cluster_name, [resource.service_name]
+            rendered_validate = list(
+                render_services(
+                    resource.customer_name,
+                    resource.cluster_name,
+                    [resource.service_name],
+                )
             )
             click.echo(f"Testing resource {resource.service_name}")
             for path in policies_paths:
                 if path.exists() and path.is_dir():
-                    for doc in rendered_validate:
-                        click.echo(f"Evaluating policies in {path}")
-                        cmd = ["conftest", "test", "--policy", path, "-"]
-                        child_process = subprocess.Popen(
-                            cmd,  # type: ignore[arg-type]
-                            stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE,
-                            text=True,
+                    click.echo(f"Evaluating policies in {path}")
+                    if combine:
+                        rendered_docs = "\n---\n".join(rendered_validate)
+                        cmd = [
+                            "conftest",
+                            "test",
+                            "--policy",
+                            str(path),
+                            "--combine",
+                            "-",
+                        ]
+                        result = subprocess.run(
+                            cmd, input=rendered_docs, capture_output=True, text=True
                         )
-                        stdout, _ = child_process.communicate(input=doc)
-                        click.echo(stdout)
-
-                        if not stdout or child_process.returncode != 0:
+                        click.echo(result.stdout)
+                        if not result.stdout or result.returncode != 0:
                             raise click.ClickException("Validation failed")
+                    else:
+                        for doc in rendered_validate:
+                            cmd = ["conftest", "test", "--policy", str(path), "-"]
+                            result = subprocess.run(
+                                cmd, input=doc, capture_output=True, text=True
+                            )
+                            click.echo(result.stdout)
+                            if not result.stdout or result.returncode != 0:
+                                raise click.ClickException("Validation failed")
 
     if lint_errors_count > 0:
         raise click.ClickException(f"{lint_errors_count} Lint violations")

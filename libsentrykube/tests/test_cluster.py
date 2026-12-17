@@ -1,12 +1,14 @@
-from typing import Optional
-from typing import Sequence
+from typing import Optional, Sequence
 
 import pytest
-from libsentrykube.cluster import list_clusters
-from libsentrykube.cluster import list_clusters_for_customer
-from libsentrykube.cluster import load_cluster_configuration
-from libsentrykube.config import Config
 from click import Abort
+
+from libsentrykube.cluster import (
+    list_clusters,
+    list_clusters_for_customer,
+    load_cluster_configuration,
+)
+from libsentrykube.config import Config
 
 TEST_CASES = [
     pytest.param(

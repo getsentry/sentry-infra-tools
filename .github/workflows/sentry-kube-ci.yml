@@ -5,31 +5,38 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   tests:
     name: "Run tests"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@f43a0e5ff2bd294095638e18286ca9a3d1956744 # v3
-      - uses: actions/setup-python@e9aba2c848f5ebd159c070c61ea2c4e2b122355e # v2
+      - uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3.7.0
         with:
-          python-version: 3.11
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Make environment
-        run: |
-          make install-all-dependencies
-
-      - name: Set up Go
-        uses: actions/setup-go@bfdd3570ce990073878bf10f6b2d79082de49492 # v2
-        with:
-          go-version: "1.22"
+        run: uv sync --frozen
 
       - name: Install kube-linter
         # Needed for the kube-linter integration tests.
-        # It this starts taking too long we can xfail those tests and isolate
-        # the logic more.
-        run: go install golang.stackrox.io/kube-linter/cmd/kube-linter@v0.7.3
+        # Download the prebuilt release binary instead of compiling it with
+        # `go install`, which took ~2 minutes.
+        env:
+          KUBE_LINTER_VERSION: v0.7.3
+          KUBE_LINTER_SHA256: 871594f14ca75865014d6ab554b2b8be597b513196e08310e1fef956e5f4f4da
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/kube-linter.tar.gz" \
+            "https://github.com/stackrox/kube-linter/releases/download/${KUBE_LINTER_VERSION}/kube-linter-linux.tar.gz"
+          echo "${KUBE_LINTER_SHA256}  $RUNNER_TEMP/kube-linter.tar.gz" | sha256sum -c -
+          sudo tar -xzf "$RUNNER_TEMP/kube-linter.tar.gz" -C /usr/local/bin kube-linter
+          kube-linter version
 
       - name: Run sentry-kube tests
-        run: |
-          make tools-test
+        run: uv run --frozen make tools-test

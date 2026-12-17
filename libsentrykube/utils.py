@@ -12,12 +12,12 @@ import subprocess
 import sys
 import time
 import warnings
-import click
-import httpx
 from functools import cache
 from pathlib import Path
 from typing import IO, Any, Iterable, Iterator, List, Tuple
 
+import click
+import httpx
 import kubernetes
 from yaml import SafeDumper, safe_dump_all, safe_load_all
 

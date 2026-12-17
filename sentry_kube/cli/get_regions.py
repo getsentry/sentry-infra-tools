@@ -1,4 +1,5 @@
 import click
+
 from libsentrykube.cluster import list_clusters_for_customer
 from libsentrykube.config import Config
 

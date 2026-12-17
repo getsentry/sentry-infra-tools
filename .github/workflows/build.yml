@@ -6,19 +6,23 @@ on:
       - release/**
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   dist:
     name: Create wheel
     timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@ee0669bd1cc54295c223e0bb666b733df41de1c5 # v2
-      - uses: actions/setup-python@e9aba2c848f5ebd159c070c61ea2c4e2b122355e # v2
+      - uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3.7.0
         with:
-          python-version: 3.11
-      - run: |
-          pip install wheel
-          python setup.py bdist_wheel
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          # This job builds the release wheel; keep it off the shared cache.
+          enable-cache: false
+      - run: uv build --wheel
       - uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         if: github.event_name != 'pull_request'
         with:

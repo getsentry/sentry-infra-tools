@@ -1,14 +1,14 @@
 import os
+from collections import OrderedDict
 from enum import Enum
 from pathlib import Path
-from typing import List, Mapping, Any, Self, Optional
+from typing import Any, List, Mapping, Optional, Self
 
 import click
 import yaml
-from kubernetes.client.rest import ApiException
 from kubernetes.client import AppsV1Api
+from kubernetes.client.rest import ApiException
 
-from collections import OrderedDict
 from libsentrykube.config import Config
 from libsentrykube.customer import load_customer_data, load_region_helm_data
 from libsentrykube.utils import (
@@ -497,19 +497,46 @@ def write_managed_values_overrides(
         file.write("\n")
         yaml.dump(values, file)
 
+    # quickpatch renders in the same process it writes from, so the merge this
+    # file feeds must not stay cached. Imported here: kube imports this module.
+    from libsentrykube.kube import clear_consolidated_variables_cache
 
-def get_service_flags(service_name: str, namespace: str | None = None) -> dict:
+    clear_consolidated_variables_cache()
+
+
+def _load_flags_file(flags_file: Path) -> dict:
+    if flags_file.exists():
+        with open(flags_file, "rb") as f:
+            return yaml.safe_load(f) or {}
+    return {}
+
+
+def get_service_flags(
+    service_name: str,
+    namespace: str | None = None,
+    region_name: str | None = None,
+) -> dict:
+    """Return the service's _sk_flags.yaml, with the region's overrides on top.
+
+    A region overrides individual flags with an _sk_flags.yaml in its
+    region_overrides directory, either region_overrides/<region>/ or
+    region_overrides/<group>/<region>/. Callers that don't pass a region get
+    the service-wide flags only.
+    """
     service_dir = get_service_path(service_name, namespace=namespace)
     if not service_dir.is_dir():
         click.echo(f"Service directory {service_dir} not found.", err=True)
         raise click.Abort()
 
-    flags_file = service_dir / "_sk_flags.yaml"
-    if flags_file.exists():
-        with open(flags_file, "rb") as f:
-            flags = yaml.safe_load(f) or {}
-            return flags
-    return {}
+    flags = _load_flags_file(service_dir / "_sk_flags.yaml")
+    if region_name is not None:
+        # assert_customer_is_defined_at_most_once keeps this to one directory.
+        for region_dir in [
+            *service_dir.glob(f"region_overrides/{region_name}"),
+            *service_dir.glob(f"region_overrides/*/{region_name}"),
+        ]:
+            flags = flags | _load_flags_file(region_dir / "_sk_flags.yaml")
+    return flags
 
 
 def get_service_data(
@@ -619,6 +646,14 @@ def build_helm_materialized_path(
     )
 
 
+def offline_image_default(default: str) -> str:
+    if not os.getenv("SENTRY_KUBE_IMAGE_PLACEHOLDER"):
+        return default
+    repo = default.split("@", 1)[0]
+    head, sep, last = repo.rpartition("/")
+    return f"{head}{sep}{last.split(':', 1)[0]}:_TAG_DOES_NOT_EXIST"
+
+
 def get_deployment_image(
     deployment: str, container: str, default: str, quiet: bool = False
 ):
@@ -626,7 +661,7 @@ def get_deployment_image(
         click.echo(f"Getting deployment image for {deployment}:{container}")
 
     if "KUBERNETES_OFFLINE" in os.environ:
-        return default
+        return offline_image_default(default)
 
     if "DEPLOYMENT_IMAGE" in os.environ:
         return os.getenv("DEPLOYMENT_IMAGE")

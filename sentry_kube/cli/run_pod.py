@@ -3,9 +3,11 @@ import time
 from datetime import datetime
 
 import click
+
 from libsentrykube.events import report_event_for_service
 from libsentrykube.kube import render_templates
 from libsentrykube.utils import die
+from sentry_kube.cli.util import getsentry_debug_image
 
 __all__ = ("run_pod",)
 
@@ -27,11 +29,11 @@ By default the getsentry worker deployment and sentry container is used.
 
 \b
 # Execute getsentry command
-$ sentry-kube run-pod --exec -- envdir++ getsentry killswitches list
+$ sentry-kube run-pod --exec -- getsentry killswitches list
 
 \b
 # Or jump into getsentry shell using specified version as you'd do on garbage
-$ sentry-kube run-pod --version a2dc0147c8ae235162215ee905c01ed00107e950  --exec -it -- envdir++ getsentry shell
+$ sentry-kube run-pod --version a2dc0147c8ae235162215ee905c01ed00107e950  --exec -it -- getsentry shell
 
 \b
 # Enter shell of a relay container in relay-pop deployment
@@ -73,7 +75,7 @@ _DEFAULT_STR = "__default__"
     "-d",
     "--deployment",
     default=_DEFAULT_STR,
-    help="Deployment, StatefulSet or DaemonSet to use for Pod template. Default `getsentry-worker-default-production`",
+    help="Deployment, StatefulSet or DaemonSet to use for Pod template. Default `getsentry-web-default-common-production` (`getsentry-control-web-default-common-production` in control)",
 )
 @click.option(
     "-c",
@@ -89,7 +91,10 @@ _DEFAULT_STR = "__default__"
 )
 @click.option(
     "--version",
-    help="Override for the image version to use for the selected container.",
+    help=(
+        "Override for the image version to use for the selected container. "
+        "Without it, getsentry images use their -debug variant."
+    ),
 )
 @click.option(
     "--command",
@@ -207,15 +212,15 @@ def run_pod(
 ):
     customer_name = ctx.obj.customer_name
 
-    if ctx.obj.service_class == "multi-tenant":
+    if customer_name == "control":
         default_service, default_deployment = (
-            "getsentry",
-            "getsentry-web-default-common-production",
+            "getsentry-control",
+            "getsentry-control-web-default-common-production",
         )
     else:
         default_service, default_deployment = (
             "getsentry",
-            "web",
+            "getsentry-web-default-common-production",
         )
 
     if service == _DEFAULT_STR:
@@ -350,6 +355,8 @@ def run_pod(
 
     if version:
         container["image"] = f"{container['image'].split(':', maxsplit=1)[0]}:{version}"
+    else:
+        container["image"] = getsentry_debug_image(container["image"])
 
     # Prevent restart
     pod_template["spec"]["restartPolicy"] = "Never"
