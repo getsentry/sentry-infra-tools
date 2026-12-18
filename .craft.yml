@@ -10,5 +10,3 @@ versioning:
 targets:
   - name: github
   - name: pypi
-  - name: sentry-pypi
-    internalPypiRepo: getsentry/pypi
