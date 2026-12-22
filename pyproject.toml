@@ -25,7 +25,7 @@ dependencies = [
     "sentry_jsonnet>=0.0.5",
     "sentry-kafka-schemas>=3.0.2",
     "sentry_options>=1.2.11",
-    "sentry_sdk>=2.10.0",
+    "sentry_sdk>=3.0.2",
     "setuptools>=69.0.3",
     "tabulate>=0.9.0",
 ]

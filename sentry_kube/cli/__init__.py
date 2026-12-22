@@ -133,12 +133,11 @@ Get kubed.
         # https://github.com/getsentry/sentry-python/issues/659#issuecomment-604014817
         sentry_sdk.init()
 
-    with sentry_sdk.start_transaction(
-        op="function",
+    with sentry_sdk.start_span(
         name="main()",
-    ) as transaction:
-        transaction.set_tag(key="subcommand", value=ctx.invoked_subcommand)
-
+        attributes={"sentry.op": "function", "subcommand": ctx.invoked_subcommand},
+        parent_span=None,
+    ):
         stage_regions = config.get_regions(stage)
         newline_customers = "\n".join(stage_regions)
         if not customer:

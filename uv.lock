@@ -2033,7 +2033,7 @@ requires-dist = [
     { name = "sentry-jsonnet", specifier = ">=0.0.5" },
     { name = "sentry-kafka-schemas", specifier = ">=3.0.2" },
     { name = "sentry-options", specifier = ">=1.2.11" },
-    { name = "sentry-sdk", specifier = ">=2.10.0" },
+    { name = "sentry-sdk", specifier = ">=3.0.2" },
     { name = "setuptools", specifier = ">=69.0.3" },
     { name = "tabulate", specifier = ">=0.9.0" },
 ]
