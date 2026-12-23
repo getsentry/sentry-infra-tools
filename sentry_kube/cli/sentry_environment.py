@@ -90,10 +90,16 @@ def apply_runtime_sentry_tags(
 
     # Always keep hostname available when we collapsed the environment.
     environment = resolve_sentry_environment(hostname=host, environ=env)
+    tags: dict[str, str] = {}
     if environment in {"gocd", "script-runner"}:
-        scope.set_tag("runtime.hostname", host)
+        tags["runtime.hostname"] = host
 
     for tag_name, env_var in _GOCD_TAG_ENV_VARS:
         value = env.get(env_var)
         if value:
-            scope.set_tag(tag_name, value)
+            tags[tag_name] = value
+
+    for name, value in tags.items():
+        # Scope tags reach error events only. Spans take scope attributes.
+        scope.set_tag(name, value)
+        scope.set_attribute(name, value)

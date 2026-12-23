@@ -87,13 +87,15 @@ def test_apply_runtime_sentry_tags_gocd():
     ):
         apply_runtime_sentry_tags(hostname="gocd-agent-1", environ=environ)
 
-    assert scope.set_tag.call_args_list == [
+    expected = [
         call("runtime.hostname", "gocd-agent-1"),
         call("gocd.pipeline", "deploy-edge-relay"),
         call("gocd.pipeline_counter", "42"),
         call("gocd.stage", "deploy"),
         call("gocd.job", "apply"),
     ]
+    assert scope.set_tag.call_args_list == expected
+    assert scope.set_attribute.call_args_list == expected
 
 
 def test_apply_runtime_sentry_tags_script_runner():
