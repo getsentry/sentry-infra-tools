@@ -1,3 +1,15 @@
+## 1.45.1
+
+### Bug Fixes 🐛
+
+- (sentry-kube) Move to sentry-sdk 3 by @joshuarli with @sentry-junior in [#312](https://github.com/getsentry/sentry-infra-tools/pull/312)
+
+### Internal Changes 🔧
+
+- Pin GitHub Actions, scope workflow credentials, and audit with zizmor by @joshuarli with @sentry-junior in [#223](https://github.com/getsentry/sentry-infra-tools/pull/223)
+- Manage dependencies with uv and simplify devenv sync by @joshuarli with @sentry-junior in [#309](https://github.com/getsentry/sentry-infra-tools/pull/309)
+- Move to Python 3.13.18, set only in .python-version by @joshuarli with @sentry-junior in [#308](https://github.com/getsentry/sentry-infra-tools/pull/308)
+
 ## 1.45.0
 
 ### New Features ✨

@@ -1975,7 +1975,7 @@ wheels = [
 
 [[package]]
 name = "sentry-infra-tools"
-version = "1.45.0"
+version = "1.45.1"
 source = { editable = "." }
 dependencies = [
     { name = "click" },
