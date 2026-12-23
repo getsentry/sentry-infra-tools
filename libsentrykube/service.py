@@ -567,6 +567,9 @@ def get_helm_service_data(
     return service_data, render_data
 
 
+TEMPLATE_SUFFIXES = (".yaml", ".yml", ".yaml.j2", ".yml.j2")
+
+
 def get_service_template_files(service_name, namespace: str | None = None):
     service_dir = get_service_path(service_name, namespace=namespace)
     if not service_dir.is_dir():
@@ -575,7 +578,7 @@ def get_service_template_files(service_name, namespace: str | None = None):
 
     for template in service_dir.iterdir():
         if not template.name.startswith("_") and template.name.endswith(
-            (".yaml", ".yml", ".yaml.j2", ".yml.j2")
+            TEMPLATE_SUFFIXES
         ):
             yield template
 
@@ -625,24 +628,6 @@ def build_materialized_path(
     return (
         build_materialized_directory(customer_name, cluster_name, service_name)
         / "deployment.yaml"
-    )
-
-
-def build_helm_materialized_path(
-    region_name: str,
-    cluster_name: str,
-    service_name: str,
-    release: str | None = None,
-    target: str = "values.yaml",
-) -> Path:
-    """
-    Returns the file name where to store a materialized service
-    """
-    return (
-        build_helm_materialized_directory(
-            region_name, cluster_name, service_name, release=release
-        )
-        / target
     )
 
 
