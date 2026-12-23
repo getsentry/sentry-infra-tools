@@ -69,3 +69,24 @@ def test_render_include_crds_region_override(tmp_path: Path):
 
     assert "--include-crds" in _render_helm_params(tmp_path, region="s4s2")
     assert "--include-crds" not in _render_helm_params(tmp_path, region="us")
+
+
+def test_render_api_versions_flag(tmp_path: Path):
+    (tmp_path / "_sk_flags.yaml").write_text(
+        "api_versions:\n  - argoproj.io/v1alpha1\n  - monitoring.coreos.com/v1\n"
+    )
+
+    helm_params = _render_helm_params(tmp_path)
+
+    assert helm_params.count("--api-versions") == 2
+    i = helm_params.index("--api-versions")
+    assert helm_params[i : i + 4] == [
+        "--api-versions",
+        "argoproj.io/v1alpha1",
+        "--api-versions",
+        "monitoring.coreos.com/v1",
+    ]
+
+
+def test_render_no_api_versions_by_default(tmp_path: Path):
+    assert "--api-versions" not in _render_helm_params(tmp_path)
