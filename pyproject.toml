@@ -1,6 +1,6 @@
 [project]
 name = "sentry-infra-tools"
-version = "1.45.0"
+version = "1.45.1"
 description = "Infrastructure tools used at Sentry"
 authors = [{ name = "Sentry", email = "oss@sentry.io" }]
 license = "LicenseRef-FSL-1.0-Apache-2.0"
