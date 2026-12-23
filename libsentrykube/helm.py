@@ -565,9 +565,10 @@ def render(
     # `helm template` leaves out the chart's crds/ directory unless asked, and
     # `helm upgrade` never updates CRDs, so opting in is the only way a chart's
     # CRDs reach the rendered output.
-    include_crds = get_service_flags(
-        service_name, namespace="helm", region_name=region_name
-    ).get("include_crds", False)
+    flags = get_service_flags(service_name, namespace="helm", region_name=region_name)
+    include_crds = flags.get("include_crds", False)
+    # Offline renders can't see CRD-provided APIs that charts gate on.
+    api_versions = flags.get("api_versions", [])
     for helm_release, targets in helm_release_ctx(
         region_name,
         service_name,
@@ -586,6 +587,8 @@ def render(
         ]
         if include_crds:
             helm_params.append("--include-crds")
+        for api_version in api_versions:
+            helm_params.extend(["--api-versions", api_version])
         if kctx:
             helm_params.extend(["--kube-context", kctx])
         if not helm_release.chart.is_local and not helm_release.chart.is_oci:
