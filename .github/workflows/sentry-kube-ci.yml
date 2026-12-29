@@ -16,13 +16,14 @@ jobs:
       - uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3.7.0
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.14.0"
           enable-cache: true
           cache-dependency-glob: uv.lock
 
       - name: Make environment
-        run: uv sync --frozen
+        run: uv sync --locked
 
       - name: Install kube-linter
         # Needed for the kube-linter integration tests.
@@ -39,4 +40,4 @@ jobs:
           kube-linter version
 
       - name: Run sentry-kube tests
-        run: uv run --frozen make tools-test
+        run: uv run --locked make tools-test
