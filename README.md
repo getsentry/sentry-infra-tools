@@ -16,7 +16,7 @@
 
 ## Installation
 
-Run `devenv sync` to set up `.venv` and the tools in `Brewfile`. Without devenv, `uv sync` sets up `.venv`.
+Run `brew bundle` to install the tools in `Brewfile`, including uv, then `uv sync --locked` to set up `.venv`.
 
 ## Releasing a new version
 
