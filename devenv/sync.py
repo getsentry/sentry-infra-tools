@@ -16,6 +16,6 @@ def main(context: dict[str, str]) -> int:
 
     # uv creates .venv on the Python in .python-version.
     print("syncing .venv ...")
-    proc.run((uv.find(), "sync", "--frozen", "--quiet", "--active"), cwd=reporoot)
+    proc.run((uv.find(), "sync", "--locked", "--quiet", "--active"), cwd=reporoot)
 
     return 0
